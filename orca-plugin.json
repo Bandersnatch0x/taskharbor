@@ -1,0 +1,140 @@
+{
+  "manifestVersion": 2,
+  "id": "taskharbor",
+  "name": "TaskHarbor",
+  "version": "0.0.1",
+  "description": "A local workspace task ledger: deadlines, reminders, verified new Agent conversations, human review, activity history and recoverable backups.",
+  "license": "MIT",
+  "author": {
+    "name": "Bandersnatch0x",
+    "url": "https://github.com/Bandersnatch0x"
+  },
+  "repository": "https://github.com/Bandersnatch0x/taskharbor",
+  "homepage": "https://github.com/Bandersnatch0x/taskharbor",
+  "icon": "assets/taskharbor-icon.png",
+  "cover": {
+    "path": "assets/taskharbor-panel.png",
+    "alt": "TaskHarbor: workspace tasks, deadlines and a result awaiting human review, in a dark Orca theme fixture."
+  },
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "events": [
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "panels": [
+      {
+        "id": "taskharbor",
+        "title": "TaskHarbor",
+        "icon": "check",
+        "entry": "panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "taskharbor.open",
+        "title": "TaskHarbor: Open Tasks"
+      },
+      {
+        "id": "taskharbor.summary",
+        "title": "TaskHarbor: Show Open Tasks"
+      },
+      {
+        "id": "taskharbor.quickAdd",
+        "title": "TaskHarbor: New Task"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "taskharbor.quickAdd",
+        "key": "Mod+Alt+Slash"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "open",
+        "icon": "check",
+        "tooltip": "Open TaskHarbor",
+        "command": "taskharbor.open"
+      }
+    ],
+    "settings": [
+      {
+        "key": "promptPrefix",
+        "title": "Prompt prefix for a new Agent conversation",
+        "description": "Shown before the task text in the launch preview. Used only when starting a new conversation.",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "placeholder": "Work on this and report back when done:"
+      },
+      {
+        "key": "autoComplete",
+        "title": "Complete legacy to-dos after confirmed agent success",
+        "description": "Applies only to older to-dos without an explicit completion policy. Requires an observed working turn and a settled success result. Manual and review-required to-dos stay open.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "agentSkill",
+        "title": "Let agents add to-dos",
+        "description": "Keeps a taskharbor skill in ~/.agents/skills, linked into ~/.claude/skills, that tells coding agents how to add a to-do. Turning it off removes the skill. A skill of that name you installed or changed yourself is left alone.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "archiveAfterDays",
+        "title": "Archive done to-dos after (days)",
+        "description": "Done to-dos older than this move to Archived. 0 never archives.",
+        "type": "integer",
+        "default": 14,
+        "minimum": 0,
+        "maximum": 3650
+      },
+      {
+        "key": "dueReminders",
+        "title": "Remind me when a to-do is due",
+        "description": "Create reminders for due days and for the reminder times you choose on timed to-dos. Open Reminders in the panel to view, dismiss, or snooze them.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "quietHours",
+        "title": "Desktop notification quiet hours",
+        "description": "Use a local time range in HH:mm-HH:mm format, for example 22:00-08:00. Leave blank to turn off. Invalid ranges and equal times have no effect. During quiet hours, reminders appear in the panel without a desktop notification.",
+        "type": "string",
+        "default": "",
+        "placeholder": "22:00-08:00"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

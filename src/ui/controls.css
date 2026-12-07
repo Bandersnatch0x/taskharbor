@@ -1,0 +1,11 @@
+@import "tailwindcss/theme.css";
+@import "tailwindcss/utilities.css";
+@source "./task-dialog.tsx";
+@theme inline {
+  --color-background: var(--orca-background);
+  --color-foreground: var(--orca-foreground);
+  --color-input: var(--orca-input);
+  --color-ring: var(--orca-ring);
+  --color-destructive: var(--orca-destructive);
+  --radius-md: calc(var(--orca-radius, 10px) * 0.8);
+}

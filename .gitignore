@@ -1,0 +1,38 @@
+node_modules/
+.orca/
+
+# Local workflow state and complete verification logs
+.agents/*
+!.agents/skills/
+.scratch/
+.audit/
+# Python verification caches and local dependencies
+__pycache__/
+*.py[cod]
+.venv/
+
+# 本地归档与个人治理
+/.orca-archives/
+/.claude/settings.local.json
+/AGENTS.md
+/CLAUDE.md
+/docs/agents/
+
+# 密钥；显式示例文件保留
+.env
+.env.*
+!.env.example
+!.env.*.example
+credentials.json
+secrets/
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# 生成缓存，不包含分发用 panel/build/
+/dist/
+.vite/
+coverage/
+.cache/
+*.tsbuildinfo

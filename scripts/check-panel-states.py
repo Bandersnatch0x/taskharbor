@@ -1,0 +1,73 @@
+import json
+
+from playwright.sync_api import expect
+
+
+def check_states(page, origin, output, name):
+    page.clock.install(time='2026-11-19T06:20:00Z')
+    page.clock.pause_at('2026-11-20T06:20:00Z')
+    for language in ['en', 'zh-CN']:
+        page.goto(origin + '/panel/index.html')
+        page.evaluate('language=>{sessionStorage.clear();sessionStorage.setItem("prefs",JSON.stringify({language,lists:[{id:"default",title:"Inbox"}],list:"default"}));}', language)
+        page.reload()
+        expect(page.locator('.empty [data-act="add-toggle"]')).to_be_visible()
+        page.screenshot(path=str(output / f'{name}-{language}-empty-list.png'))
+        page.locator('[data-act="calendar-toggle"]').click()
+        page.locator('[data-act="calendar-undated"]').click()
+        expect(page.locator('.calendar-agenda .empty')).to_be_visible()
+        expect(page.locator('[data-act="calendar-add"]')).to_be_enabled()
+        page.screenshot(path=str(output / f'{name}-{language}-empty-calendar.png'))
+        page.evaluate('()=>{fixture.reviewGate=new Promise(resolve=>fixture.releaseReview=resolve)}')
+        page.locator('[data-act="screen"][data-value="review"]').click()
+        expect(page.locator('.review-panel [role="status"]')).to_be_visible()
+        expect(page.locator('[data-act="review-refresh"]')).to_have_count(0)
+        expect(page.locator('.review-summary')).to_have_count(0)
+        expect(page.locator('.review-metrics')).to_have_count(0)
+        expect(page.locator('[data-act="review-export"]').first).to_be_disabled()
+        page.screenshot(path=str(output / f'{name}-{language}-loading-review.png'))
+        error = 'Disk <offline> ' + 'unbroken' * 180
+        page.evaluate('error=>{fixture.reviewError=error;fixture.releaseReview();fixture.reviewGate=null}', error)
+        alert = page.locator('.review-panel [role="alert"]')
+        expect(alert).to_contain_text(error)
+        expect(page.locator('[data-act="review-export"]').last).to_be_disabled()
+        assert page.evaluate('document.querySelector("#app").scrollWidth<=document.querySelector("#app").clientWidth'), (name, language, 'review error overflow')
+        page.screenshot(path=str(output / f'{name}-{language}-error-review.png'))
+        page.evaluate('fixture.reviewError=null')
+        page.locator('[data-act="review-refresh"]').click()
+        expect(page.locator('.review-metrics')).to_be_visible()
+        expect(page.locator('.review-panel [role="alert"]')).to_have_count(0)
+        expect(page.locator('[data-act="review-export"]').first).to_be_enabled()
+        page.locator('[data-act="screen"][data-value="tasks"]').click()
+        page.locator('#header [data-act="add-toggle"]').click()
+        field = page.locator('[data-input="task-title"][data-scope="add"]')
+        field.fill('Keep <draft> 原文')
+        page.evaluate('error=>fixture.writeError=error', error)
+        page.locator('[data-act="form-submit"][data-scope="add"]').click()
+        expect(page.locator('.toast.danger')).to_contain_text(error)
+        expect(field).to_have_value('Keep <draft> 原文')
+        page.clock.run_for(10000)
+        expect(page.locator('.toast.danger')).to_contain_text(error)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#toast").scrollWidth<=document.querySelector("#toast").clientWidth'), (name, language, 'toast error overflow')
+        close = page.locator('[data-act="toast-close"]').bounding_box()
+        assert close and close['y'] >= 0 and close['y'] + close['height'] <= page.viewport_size['height'], (name, language, 'toast close outside viewport')
+        page.screenshot(path=str(output / f'{name}-{language}-failed-save.png'))
+        page.locator('[data-act="toast-close"]').click()
+        expect(page.locator('.toast')).to_have_count(0)
+        page.locator('[data-act="form-cancel"]').click()
+        expect(page.locator('.composer')).to_have_count(0)
+        assert page.locator('offline, draft').count() == 0
+        assert page.evaluate('JSON.parse(sessionStorage.getItem("todos")) || []') == []
+        page.evaluate('fixture.writeError=null')
+        backup = {'format': 'taskharbor', 'version': 1, 'lists': [], 'todos': [{'id': 'undo-clock', 'text': 'Isolated undo window', 'done': False, 'createdAt': 1}]}
+        page.locator('#import-file').set_input_files({'name': 'undo.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode('utf-8')})
+        expect(page.locator('.toast-duration')).to_have_text('Undo window: 9s' if language == 'en' else '撤销有效期：9秒')
+        notice = page.locator('.toast').bounding_box()
+        close = page.locator('[data-act="toast-close"]').bounding_box()
+        assert close['y'] <= notice['y'] + 12 and close['x'] + close['width'] <= notice['x'] + notice['width']
+        page.screenshot(path=str(output / f'{name}-{language}-undo-window.png'))
+        page.clock.run_for(8000)
+        expect(page.locator('[data-act="undo"]')).to_be_visible()
+        page.clock.run_for(1001)
+        expect(page.locator('.toast')).to_have_count(0)
+    page.close()
+    return {'languages': ['en', 'zh-CN'], 'emptyList': True, 'emptyCalendar': True, 'reviewLoadingErrorRetry': True, 'longDiagnosticOverflow': False, 'failedSavePreservesDraft': True, 'errorPersists10Seconds': True, 'undoWindowSeconds': 9, 'isolatedImportedTasks': 2, 'realTasksCreated': 0}

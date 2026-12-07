@@ -1,0 +1,25 @@
+{
+  "name": "taskharbor",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-panel.mjs"
+  },
+  "dependencies": {
+    "radix-ui": "1.6.7",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  },
+  "devDependencies": {
+    "@bcoe/v8-coverage": "1.0.2",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.19.2",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.3",
+    "ast-v8-to-istanbul": "1.0.8",
+    "istanbul-lib-coverage": "3.2.2",
+    "tailwindcss": "4.3.5",
+    "vite": "8.3.6"
+  }
+}
