@@ -1,5 +1,8 @@
 import { assert, test } from 'orca/testing'
 import type { StorageApi, JsonValue } from 'orca'
+import { mkdtemp, open, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { durableWrites, WRITE_JOURNAL_KEY } from './writes.ts'
 
 function fixture(initial: Record<string, JsonValue> = {}) {
@@ -9,6 +12,64 @@ function fixture(initial: Record<string, JsonValue> = {}) {
     delete: async key => { data.delete(key) }, keys: async () => [...data.keys()], onDidChange: () => ({ dispose() {} }) }
   return { data, storage, logs }
 }
+
+test('Windows commits and cleans the journal after a reader blocks each rename once', async () => {
+  if (process.platform !== 'win32') return
+  const directory = await mkdtemp(join(tmpdir(), 'taskharbor-storage-rename-'))
+  const target = join(directory, 'storage.json')
+  const temporary = `${target}.tmp`
+  const { storage, logs } = fixture()
+  const blocked = new Set(['todos', WRITE_JOURNAL_KEY])
+  const read = async (): Promise<Record<string, JsonValue>> => JSON.parse(await readFile(target, 'utf8'))
+  async function persist(key: string, value?: JsonValue): Promise<void> {
+    const data = await read()
+    if (value === undefined) delete data[key]
+    else data[key] = value
+    await writeFile(temporary, JSON.stringify(data))
+    // Open the destination in this process and release it only after the OS rejects the replace.
+    const handle = blocked.has(key) && (key === 'todos' || value === undefined) ? await open(target, 'r') : undefined
+    try { await rename(temporary, target) }
+    catch (error) {
+      if (!handle || !(error instanceof Error)) throw error
+      assert.match(error.message, /^EPERM: operation not permitted, rename /)
+      blocked.delete(key)
+      throw new Error(error.message) // Orca's worker IPC preserves the message, with its own error code.
+    } finally {
+      await handle?.close()
+      await rm(temporary, { force: true })
+    }
+  }
+  const disk: StorageApi = { ...storage, get: async key => (await read())[key] ?? null, keys: async () => Object.keys(await read()),
+    set: persist, delete: key => persist(key) }
+  try {
+    await writeFile(target, JSON.stringify({ todos: ['before'] }))
+    await durableWrites(disk, message => logs.push(message)).write({ todos: ['after'] })
+    assert.equal(blocked.size, 0)
+    assert.deepEqual(await read(), { todos: ['after'] })
+    assert.deepEqual(logs, [])
+    assert.equal(await durableWrites(disk, () => {}).recover(), false)
+  } finally {
+    await rm(temporary, { force: true })
+    await rm(target, { force: true })
+    await rmdir(directory)
+  }
+})
+
+test('a persistent rename failure on the commit marker rejects and rolls back the data', async () => {
+  const { storage, data } = fixture({ todos: ['before'] })
+  const failure = new Error("EPERM: operation not permitted, rename 'storage.json.tmp' -> 'storage.json'")
+  let attempts = 0
+  const writes = durableWrites({ ...storage, set: async (key, value) => {
+    if (key === WRITE_JOURNAL_KEY && value && typeof value === 'object' && !Array.isArray(value) && value.phase === 'committed') {
+      attempts++
+      throw failure
+    }
+    await storage.set(key, value)
+  } }, () => {})
+  await assert.rejects(() => writes.write({ todos: ['after'] }), error => error === failure)
+  assert.deepEqual([...data], [['todos', ['before']]])
+  assert.equal(attempts, 4)
+})
 
 test('a journal larger than one host value is chunked and recovers across a restart without oversized writes', async () => {
   const before = '原文😀'.repeat(10_000)

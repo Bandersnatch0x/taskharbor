@@ -4,12 +4,85 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { OrcaCliError, orcaCliEnvironment, orcaCliPath, runOrcaCli } from './cli.ts'
+import { remoteLabels } from './remote.ts'
 import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { mock } from 'node:test'
 
 type ExecFileCallback = (error: childProcess.ExecFileException | null, stdout: string, stderr: string) => void
 type ExecFileFixture = (file: string, args: readonly string[], options: childProcess.ExecFileOptions, callback: ExecFileCallback) => void
+
+test('only environment list retries a timed-out or silent process failure within its query budget', async () => {
+  const configured = process.env.ORCA_CLI_COMMAND
+  process.env.ORCA_CLI_COMMAND = process.execPath
+  const timeoutError = Object.assign(new Error('The operation was aborted'), { code: 'ABORT_ERR' })
+  const silentExit = Object.assign(new Error('Command failed'), { code: 1 })
+  const success = '{"ok":true,"result":{"environments":[]}}'
+  const deadlines: number[] = []
+  let replies: Parameters<ExecFileCallback>[] = []
+  const signal = mock.method(AbortSignal, 'timeout', (ms: number) => {
+    deadlines.push(ms)
+    return new AbortController().signal
+  })
+  const call = mock.method(childProcess, 'execFile', ((_file, _args, options, callback) => {
+    if (options.timeout !== undefined) deadlines.push(options.timeout)
+    const reply = replies.shift()
+    assert.ok(reply, 'Unexpected process retry')
+    callback(...reply)
+  }) satisfies ExecFileFixture)
+  syncBuiltinESMExports()
+  try {
+    for (const failure of [timeoutError, silentExit]) {
+      deadlines.length = 0
+      replies = [[failure, '', ''], [null, success, '']]
+      assert.deepEqual(await runOrcaCli(['environment', 'list']), { environments: [] })
+      assert.deepEqual(deadlines, [12_000, 12_000])
+    }
+
+    deadlines.length = 0
+    replies = [[timeoutError, '', '']]
+    await assert.rejects(() => runOrcaCli(['agent', 'launch']), error => error === timeoutError)
+    assert.deepEqual(deadlines, [20_000])
+  } finally {
+    signal.mock.restore()
+    call.mock.restore()
+    syncBuiltinESMExports()
+    if (configured === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = configured
+  }
+})
+
+test('environment list logs process status and stderr after a retry and preserves a JSON refusal', async () => {
+  const configured = process.env.ORCA_CLI_COMMAND
+  process.env.ORCA_CLI_COMMAND = process.execPath
+  const timeoutError = Object.assign(new Error('The operation was aborted'), { code: 'ABORT_ERR' })
+  const nonzeroExit = Object.assign(new Error('Command failed'), { code: 17 })
+  let replies: Parameters<ExecFileCallback>[] = []
+  const call = mock.method(childProcess, 'execFile', ((_file, _args, _options, callback) => {
+    const reply = replies.shift()
+    assert.ok(reply, 'Unexpected process retry')
+    callback(...reply)
+  }) satisfies ExecFileFixture)
+  syncBuiltinESMExports()
+  try {
+    const logs: string[] = []
+    replies = [[timeoutError, '{"ok":true,"result":{"environments":[]}}', ''], [nonzeroExit, '', '\n pairing store is unreadable\n']]
+    assert.deepEqual(await remoteLabels(runOrcaCli, message => logs.push(message)), [])
+    assert.equal(logs.length, 1)
+    assert.match(logs[0], /timeout after 12000 ms.*ABORT_ERR.*stdout received.*no stderr.*exit code 17.*pairing store is unreadable/)
+    assert.equal(replies.length, 0)
+
+    replies = [[nonzeroExit, '{"ok":false,"error":{"code":"runtime_unavailable","message":"Missing profile"}}', '']]
+    await assert.rejects(() => runOrcaCli(['environment', 'list']), error =>
+      error instanceof OrcaCliError && error.code === 'runtime_unavailable' && error.message === 'Missing profile')
+    assert.equal(replies.length, 0)
+  } finally {
+    call.mock.restore()
+    syncBuiltinESMExports()
+    if (configured === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = configured
+  }
+})
 
 test('installed worker CLI uses its own profile when the host omits discovery variables', () => {
   const profile = join(tmpdir(), 'TaskHarbor 配置 with spaces')

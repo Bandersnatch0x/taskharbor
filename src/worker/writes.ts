@@ -1,4 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { setTimeout as delay } from 'node:timers/promises'
 import { equal } from '../core/todo-changes.ts'
 import { collections, COLLECTION_KEYS } from './collections.ts'
 
@@ -7,8 +8,26 @@ type StoredValue = Awaited<ReturnType<OrcaWorkerApi['storage']['get']>>
 interface Write { key: string; before: StoredValue; after: StoredValue }
 interface Journal { phase: 'prepared' | 'committed'; writes: Write[] }
 const JOURNAL_CHUNK_UNITS = 32 * 1024
+const RENAME_RETRY_DELAYS_MS = [20, 50, 100]
 
-export function durableWrites(storage: OrcaWorkerApi['storage'], log: (message: string) => void) {
+async function retryStorageRename(operation: () => Promise<void>): Promise<void> {
+  for (const wait of RENAME_RETRY_DELAYS_MS) {
+    try { return await operation() }
+    catch (error) {
+      // Orca IPC keeps the filesystem error message and assigns its own error code.
+      if (!(error instanceof Error) || !error.message.startsWith('EPERM: operation not permitted, rename ')) throw error
+      await delay(wait)
+    }
+  }
+  return operation()
+}
+
+export function durableWrites(hostStorage: OrcaWorkerApi['storage'], log: (message: string) => void) {
+  const storage: typeof hostStorage = {
+    ...hostStorage,
+    set: (key, value) => retryStorageRename(() => hostStorage.set(key, value)),
+    delete: key => retryStorageRename(() => hostStorage.delete(key))
+  }
   const values = collections(storage)
   async function clearParts(): Promise<void> {
     for (const key of await storage.keys()) if (/^pending-write:\d+$/.test(key)) await storage.delete(key)

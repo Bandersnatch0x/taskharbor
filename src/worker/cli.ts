@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ExecFileException } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const TIMEOUT_MS = 20_000
+const ENVIRONMENT_LIST_TIMEOUT_MS = 12_000
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 
 /** Runs `orca <args> --json` and resolves with its `result`, or rejects with its error message. */
@@ -12,6 +13,24 @@ export type OrcaCli = (args: readonly string[], options?: { cwd: string }) => Pr
 export class OrcaCliError extends Error {
   constructor(message: string, readonly code?: string, readonly details?: unknown) {
     super(message)
+  }
+}
+
+class EnvironmentListProcessError extends Error {
+  readonly retryable: boolean
+
+  constructor(error: ExecFileException, stdout: string, stderr: string) {
+    const timedOut = error.code === 'ABORT_ERR'
+    const receivedOutput = !!stdout.trim()
+    const diagnostic = stderr.trim().slice(0, 500).replace(/\s+/g, ' ')
+    const status = [
+      timedOut ? `timeout after ${ENVIRONMENT_LIST_TIMEOUT_MS} ms` : undefined,
+      typeof error.code === 'number' ? `exit code ${error.code}` : error.code,
+      error.signal ? `signal ${error.signal}` : undefined,
+      receivedOutput ? 'stdout received' : undefined
+    ].filter(Boolean).join(', ')
+    super(`Orca environment list failed${status ? ` (${status})` : ''}: ${diagnostic || 'no stderr'}`, { cause: error })
+    this.retryable = timedOut || (typeof error.code === 'number' && error.code !== 0 && !receivedOutput && !diagnostic)
   }
 }
 
@@ -87,15 +106,27 @@ function completeCli(stdout: string, processError: Error | null): unknown {
   )
 }
 
-export const runOrcaCli: OrcaCli = (args, options) =>
-  new Promise((resolve, reject) => {
+export const runOrcaCli: OrcaCli = async (args, options) => {
+  const environmentList = args.length === 2 && args[0] === 'environment' && args[1] === 'list'
+  const executable = orcaCliPath()
+  const argv = [...args, '--json']
+  const settings = { maxBuffer: MAX_OUTPUT_BYTES, env: orcaCliEnvironment(), cwd: options?.cwd }
+  const execute = () => new Promise<unknown>((resolve, reject) => {
     execFile(
-      orcaCliPath(),
-      [...args, '--json'],
-      { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: orcaCliEnvironment(), cwd: options?.cwd },
-      (error, stdout) => {
+      executable, argv,
+      environmentList ? { ...settings, signal: AbortSignal.timeout(ENVIRONMENT_LIST_TIMEOUT_MS) } : { ...settings, timeout: TIMEOUT_MS },
+      (error, stdout, stderr) => {
         try { resolve(completeCli(stdout, error)) }
-        catch (failure) { reject(failure) }
+        catch (failure) {
+          reject(environmentList && error && failure === error ? new EnvironmentListProcessError(error, stdout, stderr) : failure)
+        }
       }
     )
   })
+  try { return await execute() }
+  catch (error) {
+    if (!(error instanceof EnvironmentListProcessError) || !error.retryable) throw error
+    try { return await execute() }
+    catch (retryError) { throw new Error(`${error.message}. Retry failed: ${retryError instanceof Error ? retryError.message : String(retryError)}`, { cause: retryError }) }
+  }
+}

@@ -76,7 +76,7 @@
   "src/worker/agent-policy.ts": "3c1f813bf5d24c8f3a11d0df2a4a61ab58c6386dde7b0469c666d7aac90e5b9a",
   "src/worker/agents.ts": "66ff17dcd09522f360c662bcfa805f146277477000100b41d86019b37cd3fca7",
   "src/worker/chores.ts": "f445d1fc9bf31c8b5706e8ba8d0ee4e9d5eb09c9833c2da2d312dbc78852520f",
-  "src/worker/cli.ts": "9fbc752c2e3a5f0250a72fad229c845a26a6078f4fc685dcc39a7c9b5750c093",
+  "src/worker/cli.ts": "f7c33d61e95c3cbe8af0c2d996cff91dbc04c8fb4d4b8e2ff3589480e662664e",
   "src/worker/collections.ts": "93dac682780778150a4346f5fc38dd4ced12c30951c8e1a519602ffc1c45d0a5",
   "src/worker/directory.ts": "18bc098adbfd32f98a5c906bdfd2fe4d73cc5b83da389d0cfb50bd8c10185efc",
   "src/worker/files.ts": "4a49f9509351ebed6d94ceb34de415a11fecf537a98ea9895f2baa3b3db3b46d",
@@ -96,6 +96,6 @@
   "src/worker/todo-input.ts": "0601028e73c8b64ce08cd10edebdfed54a0056bd970de989422e9d9471191fae",
   "src/worker/transfers.ts": "04700d328d9e9832cf22a611808dfa5c7e1ffb2de77c936921516c933b405f89",
   "src/worker/workspace-open.ts": "36d2b04c9386a09409ff96b50c7a10c8b30d9e2322931a24eacdb92b1e35ecfb",
-  "src/worker/writes.ts": "c8c9f67297427aadbd597193eb6bcdadbf7af867695658cc1815c633e9d1001c",
+  "src/worker/writes.ts": "2455c75492316b67e70f211a43e93a3c5fa081313e6d7a1bca4eaa5df97640cc",
   "vite.config.ts": "24091250e717e0d34a64e89e2843e8e4b767184d6119a9ddc9b8c2b94ac6f916"
 }
