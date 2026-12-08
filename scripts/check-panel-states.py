@@ -60,7 +60,7 @@ def check_states(page, origin, output, name):
         page.evaluate('fixture.writeError=null')
         backup = {'format': 'taskharbor', 'version': 1, 'lists': [], 'todos': [{'id': 'undo-clock', 'text': 'Isolated undo window', 'done': False, 'createdAt': 1}]}
         page.locator('#import-file').set_input_files({'name': 'undo.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode('utf-8')})
-        expect(page.locator('.toast-duration')).to_have_text('Undo window: 9s' if language == 'en' else '撤销有效期：9秒')
+        expect(page.locator('.toast-duration')).to_have_text('9s')
         notice = page.locator('.toast').bounding_box()
         close = page.locator('[data-act="toast-close"]').bounding_box()
         assert close['y'] <= notice['y'] + 12 and close['x'] + close['width'] <= notice['x'] + notice['width']

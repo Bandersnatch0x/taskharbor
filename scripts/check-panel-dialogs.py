@@ -98,7 +98,7 @@ def check_embedded_focus(context) -> None:
             field = dialog.get_by_role('textbox', name='Task content', exact=True)
             field.fill('Unsaved body')
             field.evaluate('el => { window.originalDraftNode=el; el.setSelectionRange(2,5) }')
-            dialog.get_by_label('Priority', exact=True).select_option('high')
+            checks.pick_value(dialog, 'priority', 'high')
             assert field.evaluate('el => el === window.originalDraftNode'), '属性更新不能重建草稿DOM'
             expect(field).to_have_value('Unsaved body')
             assert field.evaluate('el => [el.selectionStart,el.selectionEnd]') == [2,5]

@@ -8,22 +8,22 @@
   },
   "outputs": {
     "assets/taskharbor-panel.png": {
-      "bytes": 65496,
-      "sha256": "037c0886133d048e599a159106265726add22b50b54dd5256a51ec89cf48f40b",
+      "bytes": 65032,
+      "sha256": "3fc670e62130f7fd4af047acfd5828f95f3f7309512dae5e3b555866aa28cc97",
       "width": 1280,
       "height": 900,
       "source": "dark-1280-zh.png"
     },
     "assets/taskharbor-calendar.png": {
-      "bytes": 55475,
-      "sha256": "ddbd092dc8196c047874f940394b40a468b2ddbf27afce344caf3cd3f79027a2",
+      "bytes": 55061,
+      "sha256": "6fa425c9f66a61741c9f54e892c40220272aa694bf9b29b0acaed407f1ea22cb",
       "width": 760,
       "height": 900,
       "source": "dark-760-calendar.png"
     },
     "assets/taskharbor-review.png": {
-      "bytes": 57123,
-      "sha256": "686cba0b37bf5ba52a8f92a7a4962164e551f5911ad9f35b03fdf8d3b972f124",
+      "bytes": 57057,
+      "sha256": "4de861b57c230c1ba568e7d803032b85c14b7bb77f7d772b1980588ff385ebc8",
       "width": 760,
       "height": 900,
       "source": "dark-760-review.png"

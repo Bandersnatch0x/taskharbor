@@ -1,13 +1,15 @@
 /** @jsxImportSource react */
+import { useEffect, useState } from 'react'
 import { Action, Markup, usePanelEvents } from './panel-events.tsx'
-import { Tool } from './panel-primitives.tsx'
+import { Glyph, Tool } from './panel-primitives.tsx'
+import { Picker } from './panel-picker.tsx'
 import { deadlineStatus } from '../core/deadline.ts'
 import { translator } from '../core/i18n.ts'
 import { groupLabel, groupTodos } from './scope.ts'
 import { calendarParts } from './calendar.ts'
-import { reportScopes, reviewParts } from './review.ts'
+import { reportScopes, reviewContent } from './review.ts'
 import { scopeCascade } from './scope-markup.ts'
-import { taskDataReady, UNDO_NOTICE_MS, type UiState } from './state.ts'
+import { taskDataReady, type UiState } from './state.ts'
 import type { Todo } from '../core/types.ts'
 import { emptyTaskReason, visibleTodos, type EmptyTaskReason } from './task-query.ts'
 import { TaskCard } from './task-card.tsx'
@@ -72,12 +74,11 @@ export function LoadState({ state }: { state: UiState }) {
 function ReviewContent({ state }: { state: UiState }) {
   const t = translator(state.prefs.language)
   const events = usePanelEvents()
-  const parts = reviewParts(state)
-  return <section className="review-panel" aria-label={t('Review')}><div className="review-toolbar"><label>{t('Review period')}
-    <select className="field" data-input="review-mode" aria-label={t('Review period')} value={state.review.mode} onChange={event => events?.input(event.currentTarget)}>
-      <option value="day">{t('Daily review')}</option><option value="week">{t('Weekly review')}</option></select></label>
-    <label>{t('Reference date')}<input className="field" type="date" data-input="review-day" aria-label={t('Reference date')} value={state.review.day} onChange={event => events?.input(event.currentTarget)} /></label>
-    <Markup className="review-scope" html={scopeCascade(state, reportScopes(state))} /></div><Markup className="review-body" html={parts.content} /></section>
+  return <section className="review-panel" aria-label={t('Review')}><div className="review-toolbar">
+    <Picker state={state} field="review-mode" label={t('Review period')} value={state.review.mode}
+      options={[{ value: 'day', label: t('Daily review') }, { value: 'week', label: t('Weekly review') }]} />
+    <label className="form-field"><span className="field-label">{t('Reference date')}</span><input className="field" type="date" data-input="review-day" aria-label={t('Reference date')} value={state.review.day} onChange={event => events?.input(event.currentTarget)} /></label>
+    <Markup className="review-scope" html={scopeCascade(state, reportScopes(state))} /></div><Markup className="review-body" html={reviewContent(state)} /></section>
 }
 
 function CalendarContent({ state, now }: { state: UiState; now: number }) {
@@ -86,16 +87,29 @@ function CalendarContent({ state, now }: { state: UiState; now: number }) {
     <section className="calendar-agenda" aria-label={translator(state.prefs.language)('Date tasks')}><Markup html={parts.agendaHeader} /><TaskList state={state} now={now} /></section></div></section>
 }
 
+function UndoCountdown({ expiresAt, language }: { expiresAt: number; language: UiState['prefs']['language'] }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(timer)
+  }, [expiresAt])
+  const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000))
+  return <small className="toast-duration" aria-live="off" title={translator(language)('Undo window: {seconds}s', { seconds })}>{seconds}s</small>
+}
+
 export function Notice({ state }: { state: UiState }) {
   const t = translator(state.prefs.language)
   const undos = state.undoReceipts
-  if (!state.toast && !undos.length) return null
-  const tone = state.toast?.tone ?? 'neutral'
+  const toast = state.toast
+  const plainToast = toast && (!toast.undoToken || (toast.tone === 'danger' && !undos.some(undo => undo.token === toast.undoToken)))
   const descriptions = undos.map(undo => t(undo.text, undo.values))
-  return <div className={`toast ${tone}`} role="status">{state.toast && <span className="grow">{t(state.toast.text, state.toast.values)}</span>}{undos.map((undo, index) => {
+  return <>{plainToast && <div className={`toast ${toast.tone}`} role="status"><span className="grow">{t(toast.text, toast.values)}</span><Tool act="toast-close" name="close" label={t('Dismiss')} /></div>}{undos.map((undo, index) => {
     const description = descriptions[index]
     const repeated = descriptions.some((other, position) => position !== index && other === description)
     const action = repeated ? t('{action} (operation {position})', { action: description, position: index + 1 }) : description
-    return <span className="toast-actions" key={undo.token}><span>{action}</span><Action className="text-button toast-undo" act="undo" value={undo.token} aria-label={t('Undo: {action}', { action })} disabled={state.undoPending.includes(undo.token)}>{t('Undo')}</Action><small className="toast-duration">{t('Undo window: {seconds}s', { seconds: UNDO_NOTICE_MS / 1000 })}</small></span>
-  })}{state.toast && <Tool act="toast-close" name="close" label={t('Dismiss')} />}</div>
+    return <div className={`toast ${undo.tone}`} role="status" key={undo.token}>
+      <span className="grow">{description}</span><Action className="text-button toast-undo" act="undo" value={undo.token} aria-label={t('Undo: {action}', { action })} disabled={state.undoPending.includes(undo.token)}>{t('Undo')}</Action>
+      <UndoCountdown expiresAt={undo.expiresAt} language={state.prefs.language} /><Action className="icon-button" act="toast-close" value={undo.token} title={t('Dismiss')} aria-label={`${t('Dismiss')}: ${action}`}><Glyph name="close" /></Action>
+    </div>
+  })}</>
 }

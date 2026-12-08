@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "taskharbor",
   "name": "TaskHarbor",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "A local workspace task ledger: deadlines, reminders, verified new Agent conversations, human review, activity history and recoverable backups.",
   "license": "MIT",
   "author": {

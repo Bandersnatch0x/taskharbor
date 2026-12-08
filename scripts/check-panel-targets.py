@@ -59,6 +59,7 @@ MOCK = """(() => {
       if(k==='workspace.open') return {ok:true};
       if(k==='launch.list') return {ok:true,...fixture.transfers.snapshot(JSON.parse(sessionStorage.getItem('launches')) || [])};
       if(k==='launch.prepare') {
+        if(fixture.prepareGate) await fixture.prepareGate;
         if(fixture.prepareError) return {ok:false,error:fixture.prepareError};
         const todo=(await orca.storage.get('todos')).find(todo=>todo.id===v.todoId);
         const project=fixture.projects.find(project=>project.hostId===v.target.hostId && project.id===v.target.projectId);
@@ -416,9 +417,9 @@ def check_draft_json_storage(page):
     expect(page.locator('[data-act="pick-project-toggle"][data-scope="add"]')).to_contain_text('Notes')
     page.get_by_label('Due time', exact=True).fill('')
     page.get_by_label('Due time', exact=True).fill('2026-11-20T17:30')
-    page.get_by_label('Reminder timing', exact=True).select_option('15')
+    pick_value(page, 'remind-before', '15')
     page.wait_for_function('JSON.parse(sessionStorage.getItem("draft"))?.remindBeforeMinutes === 15')
-    page.get_by_label('Reminder timing', exact=True).select_option('')
+    pick_value(page, 'remind-before', '')
     pick_project(page, 'add', '未绑定') if page.locator('[data-act="pick-project"][data-scope="add"]').count() else pick_project(page, 'add', 'Not bound')
     page.wait_for_function('''() => {
       const draft = JSON.parse(sessionStorage.getItem('draft'));
@@ -427,7 +428,7 @@ def check_draft_json_storage(page):
     page.reload()
     page.get_by_role('button', name='New to-do', exact=True).first.click()
     expect(page.get_by_label('Due time', exact=True)).to_have_value('2026-11-20T17:30')
-    expect(page.get_by_label('Reminder timing', exact=True)).to_have_value('')
+    expect(page.locator('[data-act="pick-remind-before-toggle"]')).to_have_text('No reminder')
     expect(page.locator('[data-act="pick-project-toggle"][data-scope="add"]')).to_contain_text('Not bound')
     expect(page.get_by_role('textbox', name='Task title', exact=True)).to_have_value('Keep my deadline draft')
     expect(page.get_by_role('status').filter(has_text='Could not save:')).to_have_count(0)
@@ -476,6 +477,11 @@ def check_draft_write_order(page):
     print('PASS: 逆序延迟写入仍保留最新草稿，面板销毁立即 flush 最终草稿。')
 
 
+def pick_value(panel, field, value):
+    panel.locator(f'button[data-act="pick-{field}-toggle"]').click()
+    panel.locator(f'.picker-popover [data-act="pick-{field}"][data-value={json.dumps(value)}]').click()
+
+
 def check_deadlines(page):
     page.evaluate('sessionStorage.clear()')
     page.reload()
@@ -488,21 +494,23 @@ def check_deadlines(page):
     page.get_by_role('textbox', name='Task title').press('Control+Enter')
     assert page.evaluate("sessionStorage.getItem('todos')") is None
     local.fill('2026-11-01T01:30')
-    offsets = page.get_by_label('UTC offset')
-    assert add.is_disabled() and offsets.locator('option').all_text_contents() == ['Choose offset…', 'UTC-04:00', 'UTC-05:00']
-    offsets.select_option(label='UTC-05:00')
-    reminder = page.get_by_label('Reminder timing', exact=True)
+    offsets = page.locator('[data-act="pick-deadline-offset-toggle"]')
+    offsets.click()
+    assert add.is_disabled() and page.get_by_role('menuitemradio').all_text_contents() == ['Choose offset…', 'UTC-04:00', 'UTC-05:00']
+    page.get_by_role('menuitemradio', name='UTC-05:00', exact=True).click()
+    reminder = page.locator('[data-act="pick-remind-before-toggle"]')
     assert reminder.count() == 1, '精确期限没有提醒选择入口'
-    assert reminder.input_value() == ''
-    reminder.select_option(label='15 minutes before')
+    expect(reminder).to_have_text('No reminder')
+    pick_value(page, 'remind-before', '15')
     assert '2026-11-01 01:15 · UTC-05:00' in page.locator('#remind-at-add').inner_text()
     saved_after(page, add)
     saved = page.evaluate("JSON.parse(sessionStorage.getItem('todos'))[0]")
     assert saved['deadlineAt'] == 1793514600000 and saved['remindBeforeMinutes'] == 15 and 'due' not in saved
     page.reload()
     page.locator('[data-act="edit-deadline"]').click()
-    assert local.input_value() == '2026-11-01T01:30' and offsets.locator('option:checked').inner_text() == 'UTC-05:00'
-    assert reminder.input_value() == '15'
+    assert local.input_value() == '2026-11-01T01:30'
+    expect(offsets).to_have_text('UTC-05:00')
+    expect(reminder).to_have_text('15 minutes before')
     page.get_by_role('button', name='Cancel', exact=True).click()
     print('PASS: 纽约跳时不能提交；重复的 01:30 选第二个偏移，提前 15 分钟预览为 01:15 UTC-05:00。')
     return saved
@@ -674,7 +682,7 @@ def check_due_soon_edits(page):
             if action == 'reschedule':
                 page.get_by_label('Due time').fill('2026-11-18T16:30')
             else:
-                page.get_by_label('Reminder timing', exact=True).select_option('' if action == 'no-reminder' else '0')
+                pick_value(page, 'remind-before', '' if action == 'no-reminder' else '0')
             saved_after(page, page.get_by_role('button', name='Save', exact=True))
         page.wait_for_function('fixture.pending === 0')
         expect(notice).to_have_count(0)
@@ -998,8 +1006,8 @@ def check_agent_receipt(page):
         }''', mode)
         page.get_by_role('button', name='New Agent conversation for "Check receipt"', exact=True).click()
         expect(page.get_by_role('button', name='Review launch', exact=True)).to_be_disabled()
-        page.get_by_label('Launch Project', exact=True).select_option(label='web · ssh:build')
-        page.get_by_label('Launch Worktree', exact=True).select_option('["ssh:build","p1","w"]')
+        pick_value(page, 'launch-project', '["ssh:build","p1"]')
+        pick_value(page, 'launch-workspace', '["ssh:build","p1","w"]')
         page.get_by_role('button', name='Review launch', exact=True).click()
         expect(page.get_by_text('Review the actual prompt below. Session form follows Orca settings.', exact=True)).to_be_visible()
         expect(page.locator('.actual-prompt')).to_have_text('Configured prefix\n\nCheck receipt')
@@ -1233,7 +1241,7 @@ def check_chinese_feedback(page):
     page.get_by_role('menuitem', name='移至列表…', exact=True).click()
     operation = page.locator('.record-operation')
     expect(operation).to_be_visible()
-    operation.locator('select').select_option('work')
+    pick_value(operation, 'move-destination', 'work')
     operation.get_by_role('button', name='移至列表', exact=True).click()
     page.wait_for_function("JSON.parse(sessionStorage.getItem('todos'))[0].list === 'work'")
     expect(page.locator('.toast .grow')).to_have_text('已将“Save title”移至Done {count}。')
@@ -1399,7 +1407,7 @@ def check_review(page):
     page.evaluate('([events,todos,prefs])=>{sessionStorage.setItem("activity",JSON.stringify(events));sessionStorage.setItem("todos",JSON.stringify(todos));sessionStorage.setItem("prefs",JSON.stringify(prefs));}', [events,todos,prefs])
     page.reload()
     page.get_by_role('button', name='回顾', exact=True).click()
-    page.get_by_label('回顾周期', exact=True).select_option('day')
+    pick_value(page, 'review-mode', 'day')
     expect(page.locator('[data-act="review-metric"][data-value="created"] strong')).to_have_text('130', timeout=15000)
     source = page.locator('.review-sources details').first
     source.evaluate('details=>{details.open=true;window.reviewSource=details}')
@@ -1438,7 +1446,7 @@ def check_review(page):
     if page.locator('[data-act="toast-close"]').count():
         page.locator('[data-act="toast-close"]').click()
     page.evaluate('fixture.reviewError="Disk <offline>"')
-    page.get_by_label('回顾周期', exact=True).select_option('day')
+    pick_value(page, 'review-mode', 'week')
     expect(page.get_by_role('alert')).to_contain_text('无法读取回顾：Disk <offline>')
     expect(page.locator('[data-act="review-export"][data-value="json"]')).to_be_disabled()
     assert page.locator('.review-metric').count() == 0
@@ -1446,7 +1454,7 @@ def check_review(page):
     page.locator('[data-act="review-refresh"]').click()
     expect(page.locator('.review-metrics')).to_be_visible(timeout=15000)
     page.evaluate('()=>{fixture.reviewGate=new Promise(resolve=>fixture.releaseReview=resolve)}')
-    page.get_by_label('回顾周期', exact=True).select_option('day')
+    pick_value(page, 'review-mode', 'day')
     expect(page.locator('[data-act="review-export"][data-value="json"]')).to_be_disabled()
     page.evaluate('fixture.reviewGate=null')
     page.get_by_label('参考日期', exact=True).fill('2026-03-10')
@@ -1456,7 +1464,7 @@ def check_review(page):
     page.wait_for_timeout(300)
     expect(page.locator('.review-heading h2')).to_contain_text('2026-03-10')
     expect(page.locator('[data-act="review-metric"][data-value="all"] strong')).to_have_text('0')
-    page.get_by_label('回顾周期', exact=True).select_option('week')
+    pick_value(page, 'review-mode', 'week')
     page.get_by_label('参考日期', exact=True).fill('2026-01-01')
     expect(page.locator('.review-heading h2')).to_have_text('周报 · 2025-12-29 — 2026-01-05')
     page.get_by_label('参考日期', exact=True).fill('2026-01-08')
@@ -1570,7 +1578,7 @@ def check_scope_language(page, system_locale):
     dates = page.evaluate('(at)=>({zh:new Date(at).toLocaleDateString("zh-CN"),en:new Date(at).toLocaleDateString("en")})', todo['createdAt'])
     expect(page.locator('.row .task-audit > span').first).to_have_text(dates['zh'])
     page.get_by_role('button', name='编辑', exact=True).click()
-    expect(page.get_by_label('优先级', exact=True).locator('option:checked')).to_have_text('无优先级')
+    expect(page.get_by_role('button', name='优先级: 无优先级', exact=True)).to_have_text('无优先级')
     page.get_by_role('button', name='取消', exact=True).click()
     page.locator('[data-act="settings-toggle"]').click()
     page.locator('[data-act="settings-language"][data-value="en"]').click()

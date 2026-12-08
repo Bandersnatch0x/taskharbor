@@ -43,7 +43,7 @@ test('format menu localizes labels while keeping command indexes and Markdown hi
 
 test('move and target selectors translate UI labels but preserve list and target names', () => {
   const state = chineseState()
-  state.row = { kind: 'move', id: task.id }
+  state.row = { kind: 'move', id: task.id, destination: '' }
   assert.match(list(state, now), /移至列表/)
   assert.ok(list(state, now).includes('调整“Save &lt;draft&gt;”的顺序：拖动，或按上下方向键'))
   state.adding = true

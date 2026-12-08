@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
 
-export type ValueControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+export type ValueControl = HTMLInputElement | HTMLTextAreaElement
 export type PopupKind = 'menu' | 'center'
 export interface PanelEvents {
   action: (name: string, control: HTMLElement) => void
@@ -50,9 +50,6 @@ export function Markup({ html, className, body = false, editTask }: { html: stri
     // Unmanaged HTML fields have no React value tracker; consume their native events here.
     host.addEventListener('input', event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) events.input(event.target)
-    }, { signal: life.signal })
-    host.addEventListener('change', event => {
-      if (event.target instanceof HTMLSelectElement) events.input(event.target)
     }, { signal: life.signal })
     return () => { life.abort(); for (const dispose of release) dispose() }
   }, [events, html, body])

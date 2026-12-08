@@ -31,6 +31,11 @@ export function handlePanelKeyboard(event: KeyboardEvent, context: PanelKeyboard
 
   const target = event.target as HTMLElement
   const menu = target.closest('.popover[role="menu"]')
+  if (event.key === 'Tab' && state.popover?.startsWith('pick-') &&
+      (menu?.matches('.picker-popover') || target.matches('.picker-trigger[aria-expanded="true"]'))) {
+    context.dismissMenus()
+    return
+  }
   if (menu && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
     const current = items.indexOf(target as HTMLButtonElement)

@@ -15,7 +15,7 @@ export function scopeCascade(state: UiState, scopeChoices?: Map<string, string>)
   if (!choices.has(scope)) choices.set(scope, `${t('Not listed')} · ${scope}`)
   const label = choices.get(scope) ?? ''
   const item = (key: string, text: string) =>
-    `<button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${key === scope}" data-act="pick-scope" data-value="${e(key)}"><span class="tick">${key === scope ? icon('check') : ''}</span><span class="grow truncate">${e(text)}</span></button>`
+    `<button class="menu-item check-item" type="button" role="menuitemradio" tabindex="-1" aria-checked="${key === scope}" data-act="pick-scope" data-value="${e(key)}"><span class="tick">${key === scope ? icon('check') : ''}</span><span class="grow truncate">${e(text)}</span></button>`
   const menu: string[] = []
   for (const key of ['all', 'current', 'unbound']) {
     if (choices.has(key)) menu.push(item(key, choices.get(key) ?? ''))
@@ -45,6 +45,6 @@ export function scopeCascade(state: UiState, scopeChoices?: Map<string, string>)
       <button class="field picker-trigger" type="button" data-act="pick-scope-toggle" aria-haspopup="menu" aria-expanded="${open}" aria-label="${e(`${t('Workspace scope')}: ${label}`)}"><span class="grow scope-value">${e(label)}</span>${icon('chevron')}</button>
     </label>
     ${taskQuery(state).filtered || state.search ? `<button class="text-button" type="button" data-act="clear-filters">${t('Clear filters')}</button>` : ''}
-    ${open ? `<div class="popover picker-popover" role="menu">${menu.join('')}</div>` : ''}
+    ${open ? `<div class="popover picker-popover" role="menu" aria-label="${e(t('Workspace scope'))}">${menu.join('')}</div>` : ''}
   </div>`
 }

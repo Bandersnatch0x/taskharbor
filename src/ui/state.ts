@@ -86,17 +86,22 @@ export function fieldsOf(form: TaskForm): FormFields {
 /** What is open under one task. One task at a time, and one thing under it. */
 export type RowAction =
   | { kind: 'launch'; id: string; form: TaskForm; agent: string; busy: boolean; preview?: LaunchPreview; result?: LaunchResult; error?: string }
-  | { kind: 'menu' | 'move'; id: string }
+  | { kind: 'menu'; id: string }
+  | { kind: 'move'; id: string; destination: string }
   | { kind: 'delete'; id: string; before: Todo }
   | { kind: 'edit'; id: string; before: Todo; form: TaskForm }
+
+export const PICKER_FIELDS = ['priority', 'remind-before', 'deadline-offset', 'launch-project', 'launch-workspace', 'launch-agent', 'review-mode', 'move-destination'] as const
+export type PickerField = (typeof PICKER_FIELDS)[number]
 
 export interface Toast {
   tone: 'success' | 'danger' | 'neutral'
   text: string
   values?: Record<string, string | number>
+  undoToken?: string
 }
 
-export type UndoNotice = TodoUndo & Pick<Toast, 'text' | 'values'>
+export type UndoNotice = TodoUndo & Pick<Toast, 'tone' | 'text' | 'values'> & { expiresAt: number }
 
 export function taskDataReady(state: Pick<UiState, 'todoLoad' | 'prefsLoad'>): boolean {
   return state.todoLoad.status === 'ready' && state.prefsLoad.status === 'ready'
@@ -150,7 +155,7 @@ export interface UiState {
   draft: TaskForm
   savingForms: ('add' | 'edit')[]
   row: RowAction | null
-  popover: 'filter' | 'lists' | 'lists-manage' | 'settings' | 'pick-project' | 'pick-workspace' | 'pick-scope' | 'pick-sort' | null
+  popover: 'filter' | 'lists' | 'lists-manage' | 'settings' | 'pick-project' | 'pick-workspace' | 'pick-scope' | 'pick-sort' | `pick-${PickerField}` | null
   /** Which form scope the project/workspace picker popover belongs to. */
   pickScope?: 'add' | 'edit'
   confirmClear: boolean

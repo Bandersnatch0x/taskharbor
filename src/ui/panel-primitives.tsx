@@ -16,9 +16,11 @@ export function Tool({ act, name, label, task, ...props }: {
   return <Action className="icon-button" act={act} task={task} title={label} aria-label={label} {...props}><Glyph name={name} /></Action>
 }
 
-export function Menu({ children, className = '', role = 'menu', label }: { children: ReactNode; className?: string; role?: 'menu' | 'dialog'; label?: string }) {
+export function Menu({ children, className = '', role = 'menu', label, id, popover }: {
+  children: ReactNode; className?: string; role?: 'menu' | 'dialog'; label?: string; id?: string; popover?: 'manual'
+}) {
   const ref = usePopupBoundary<HTMLDivElement>('menu')
-  return <div ref={ref} className={`popover ${className}`} role={role} aria-label={label}>{children}</div>
+  return <div ref={ref} className={`popover ${className}`} role={role} aria-label={label} id={id} popover={popover}>{children}</div>
 }
 
 export function Rule() { return <div className="menu-rule" role="separator" /> }

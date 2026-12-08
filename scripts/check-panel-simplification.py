@@ -36,8 +36,9 @@ def check_form(page, output: Path, name: str) -> None:
     expect(content).to_have_value('Details\n\n- [ ] Preserve all lines <script>')
     expect(acceptance).to_have_value('- [ ] Save and reload\n- [ ] Keep criteria <img>')
     assert 'Asia/Shanghai' not in page.locator('dialog').inner_text()
-    for key in ['task-title', 'text', 'acceptance', 'priority', 'deadline-local']:
-        facts = field(page, key).evaluate('''el=>{
+    priority = page.locator('dialog [data-act="pick-priority-toggle"]')
+    for key, control in [('priority', priority), *[(key, field(page, key)) for key in ['task-title', 'text', 'acceptance', 'deadline-local']]]:
+        facts = control.evaluate('''el=>{
             const s=getComputedStyle(el); return {height:s.height,radius:s.borderTopLeftRadius,
                 opacity:s.opacity,padding:s.paddingLeft,background:s.backgroundColor};
         }''')
@@ -52,7 +53,6 @@ def check_form(page, output: Path, name: str) -> None:
     invalid_ring = title.evaluate('el=>getComputedStyle(el).boxShadow')
     assert invalid_ring != regular_ring and invalid_ring.endswith('0px 0px 0px 3px')
     title.evaluate('el=>el.removeAttribute("aria-invalid")')
-    priority = field(page, 'priority')
     priority.evaluate('el=>el.disabled=true')
     assert priority.evaluate('el=>getComputedStyle(el).opacity') == '0.5'
     priority.evaluate('el=>el.disabled=false')
@@ -75,7 +75,7 @@ def check_form(page, output: Path, name: str) -> None:
     expect(acceptance).to_have_value(saved['acceptance'])
     content.fill('\nDetails after a blank line')
     acceptance.fill('\nCriteria after a blank line')
-    field(page, 'priority').select_option('high')
+    checks.pick_value(page, 'priority', 'high')
     expect(content).to_have_value('\nDetails after a blank line')
     expect(acceptance).to_have_value('\nCriteria after a blank line')
     acceptance.fill('')
@@ -83,6 +83,7 @@ def check_form(page, output: Path, name: str) -> None:
     expect(page.locator('dialog')).to_have_count(0)
     updated = page.evaluate('JSON.parse(sessionStorage.getItem("todos")).find(t=>t.text.startsWith("Separate title"))')
     assert updated['text'] == 'Separate title <safe>\n\nDetails after a blank line'
+    assert updated['priority'] == 'high'
     assert 'acceptance' not in updated
 
 
@@ -149,8 +150,10 @@ def check_menu_exclusion(page) -> None:
 
 def check_launch(page, output: Path, name: str) -> None:
     page.locator('[data-act="launch"][data-id="project-bound"]').click()
-    workspace = field(page, 'launch-workspace')
-    expect(workspace).to_have_value('["local","single","identity:single"]')
+    workspace = page.locator('dialog [data-act="pick-launch-workspace-toggle"]')
+    workspace.click()
+    expect(page.locator('dialog [data-act="pick-launch-workspace"][aria-checked="true"]')).to_have_attribute('data-value', '["local","single","identity:single"]')
+    page.keyboard.press('Escape')
     assert '/fixture/' not in workspace.inner_text()
     assert not page.evaluate('fixture.calls.some(([kind])=>kind==="launch.submit")')
     page.screenshot(path=str(output / f'{name}-launch.png'))

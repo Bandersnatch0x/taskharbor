@@ -127,11 +127,10 @@ def run(output):
                         assert page.locator('#app').bounding_box()['width'] > 1000
                     page.get_by_role('button', name='New to-do', exact=True).click()
                     expect(page.get_by_role('textbox', name='Task title', exact=True)).to_be_focused()
-                    field_locator = lambda name: page.get_by_role('button', name=re.compile(r'^Project:')) if name == 'Project' else page.get_by_label(name, exact=True)
+                    field_locator = lambda name: page.get_by_role('button', name=re.compile(f'^{name}:')) if name in ['Project', 'Priority'] else page.get_by_label(name, exact=True)
                     for name in ['Task title', 'Task content', 'Acceptance criteria (optional)', 'Project', 'Priority', 'Tags', 'Due time']:
-                        # Project is a labelled picker button whose accessible name includes its selection.
                         field = field_locator(name)
-                        expect(field.locator('xpath=ancestor::label[1]').locator('.field-label')).to_have_text('Task title (required)' if name == 'Task title' else name)
+                        expect(page.locator('.form-field').filter(has=field).locator('.field-label')).to_have_text('Task title (required)' if name == 'Task title' else name)
                     for first, second in [('Task title', 'Task content'), ('Task content', 'Acceptance criteria (optional)'), ('Project', 'Due time'), ('Due time', 'Priority')]:
                         assert field_locator(first).bounding_box()['y'] < field_locator(second).bounding_box()['y'], (theme, width, 'form follows target, time, metadata, completion')
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#app").scrollWidth<=document.querySelector("#app").clientWidth'), (theme, width, 'composer overflow')
@@ -143,9 +142,10 @@ def run(output):
                     expect(workspace_field).to_be_visible()
                     expect(page.locator('[data-act="pick-workspace-toggle"][data-scope="add"]').locator('xpath=ancestor::label[1]').locator('.field-label')).to_have_text('Workspace')
                     page.get_by_label('Due time', exact=True).fill('2026-11-21T15:30')
-                    page.get_by_label('Reminder timing', exact=True).select_option('15')
+                    checks.pick_value(page, 'remind-before', '15')
                     expect(page.get_by_label('Due time', exact=True).locator('xpath=ancestor::label[1]').locator('.field-label')).to_have_text('Due time')
-                    expect(page.get_by_label('Reminder timing', exact=True).locator('xpath=ancestor::label[1]').locator('.field-label')).to_have_text('Reminder')
+                    reminder = page.get_by_role('button', name='Reminder timing: 15 minutes before', exact=True)
+                    expect(page.locator('.form-field').filter(has=reminder).locator('.field-label')).to_have_text('Reminder')
                     if width >= 760:
                         time_field = page.get_by_label('Due time', exact=True).bounding_box()
                         form = page.locator('.composer .form').bounding_box()

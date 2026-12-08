@@ -25,20 +25,23 @@ export function panelNotices(state: NoticeState, publish: () => void) {
     if (pending !== undefined) clearTimeout(pending)
     undoTimers.delete(target)
     state.undoReceipts = state.undoReceipts.filter(receipt => receipt.token !== target)
+    if (state.toast?.undoToken === target) state.toast = null
     publish()
   }
 
   function show(tone: Toast['tone'], text: string, undo?: TodoUndo, values?: Toast['values']): void {
     if (stopped) return
     clearTimeout(timer)
-    const message: Toast = { tone, text, values }
+    const isNewUndo = undo && !state.undoReceipts.some(receipt => receipt.token === undo.token)
+    const message: Toast = { tone, text, values, ...(undo && (isNewUndo || tone !== 'danger') ? { undoToken: undo.token } : {}) }
     state.toast = message
-    if (undo && !state.undoReceipts.some(receipt => receipt.token === undo.token)) {
-      state.undoReceipts = [...state.undoReceipts, { ...undo, text, values }]
+    if (isNewUndo) {
+      state.undoReceipts = [...state.undoReceipts, { ...undo, tone, text, values, expiresAt: Date.now() + UNDO_NOTICE_MS }]
       undoTimers.set(undo.token, setTimeout(() => {
         if (stopped) return
         undoTimers.delete(undo.token)
         state.undoReceipts = state.undoReceipts.filter(receipt => receipt.token !== undo.token)
+        if (state.toast === message && tone !== 'danger') state.toast = null
         publish()
       }, UNDO_NOTICE_MS))
     }

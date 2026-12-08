@@ -23,9 +23,9 @@ html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; overflow: hidden; color: var(--orca-foreground); background: var(--orca-background); font: 13px/1.55 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
 #app { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 #panel-root { display: contents; }
-button, input, select, textarea { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; padding: 0; border: 0; background: transparent; }
-:is(button, input, select, textarea):disabled { cursor: default; opacity: .45; }
+:is(button, input, textarea):disabled { cursor: default; opacity: .45; }
 :focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 2px; }
 [hidden] { display: none !important; }
 .icon { inline-size: 14px; block-size: 14px; flex-shrink: 0; vertical-align: middle; }
@@ -52,9 +52,8 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .field[aria-invalid='true']:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--urgent) 35%, transparent); }
 .field:disabled { opacity: .5; }
 .field::placeholder, .search input::placeholder { color: var(--dim); }
-.field option { background: var(--orca-background); }
 .textarea { block-size: auto; min-block-size: 64px; padding-block: 8px; resize: vertical; }
-.picker-trigger { display: flex; align-items: center; gap: 8px; text-align: start; }
+.picker-trigger { display: flex; align-items: center; gap: 8px; text-align: start; color: var(--orca-foreground); }
 .picker-trigger[aria-expanded='true'] { border-color: var(--orca-ring); }
 .picker-trigger > .icon { margin-inline-start: auto; }
 
@@ -112,8 +111,9 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 
 /* Menu surfaces and item states. Native-center viewport coordinates belong to JS. */
 .popover, .center-popover { border: 1px solid var(--line); border-radius: 10px; background: var(--orca-popover); color: var(--orca-popover-foreground); box-shadow: 0 8px 28px rgb(0 0 0 / .2); }
-.popover { position: absolute; inset-block-start: calc(100% + 4px); inset-inline-end: 0; z-index: 30; inline-size: max-content; min-inline-size: 190px; max-inline-size: min(290px, calc(100vw - 20px)); max-block-size: min(420px, 70dvh); padding: 5px; overflow: auto; overscroll-behavior: contain; }
+.popover { --popover-gap: 4px; --popover-max-height: min(420px, 70dvh); position: absolute; inset-block-start: calc(100% + var(--popover-gap)); inset-inline-end: 0; z-index: 30; inline-size: max-content; min-inline-size: 190px; max-inline-size: min(290px, calc(100vw - 20px)); max-block-size: var(--popover-max-height); padding: 5px; overflow: auto; overscroll-behavior: contain; }
 .picker-popover { inset-inline-start: 0; inset-inline-end: auto; }
+.picker-popover[popover] { position: fixed; inset: auto; margin: 0; }
 .lists-popover { inset-inline-start: 0; inset-inline-end: auto; min-inline-size: 240px; }
 .menu-item { display: flex; align-items: center; inline-size: 100%; min-block-size: 30px; padding: 5px 8px; gap: 8px; text-align: start; border-radius: 6px; font-size: 12px; }
 .menu-item:not(:disabled):is(:hover, :focus-visible), .menu-item:is([aria-checked='true'], [aria-selected='true']) { background: var(--subtle-strong); }
@@ -191,7 +191,6 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .record-operation > header { display: flex; align-items: center; gap: 8px; }
 .record-operation > header .text-button { margin-inline-start: auto; }
 .operation-subject { max-block-size: 7em; margin: 0; overflow: auto; white-space: pre-wrap; }
-.record-operation > label { display: grid; gap: 4px; font-size: 11px; }
 .facet-overview { color: var(--dim); font-size: 11px; padding: 2px 6px 6px; }
 .facet-workbench { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
 .facet-workbench fieldset { min-inline-size: 0; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 7px; }
@@ -265,16 +264,15 @@ button.due:hover, .binding-line[data-act]:hover { text-decoration: underline; }
 .fold-toggle { font-size: 11px; min-block-size: 24px; padding-inline: 0; }
 
 /* Feedback remains in layout and can be moved into a dialog without losing controls. */
-#toast { flex-shrink: 0; max-block-size: 40%; overflow: auto; margin: 10px; z-index: 30; pointer-events: none; }
+#toast { display: grid; gap: 6px; flex-shrink: 0; max-block-size: 40%; overflow: auto; margin: 10px; z-index: 30; pointer-events: none; }
 #toast:empty { margin: 0; }
-.toast { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--orca-popover); color: var(--orca-popover-foreground); overflow-wrap: anywhere; }
-.toast > [data-act='toast-close'] { grid-column: 3; grid-row: 1; }
+.toast { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--orca-popover); color: var(--orca-popover-foreground); overflow-wrap: anywhere; }
+.toast > [data-act='toast-close'] { grid-column: 4; grid-row: 1; align-self: start; }
 .toast.danger { border-inline-start: 3px solid var(--urgent); }
 .toast.success { border-inline-start: 3px solid var(--success); }
-.toast > button, .toast-actions { pointer-events: auto; }
-.toast-actions { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; align-items: start; }
-.toast-duration { grid-column: 2; font-size: 11px; color: var(--dim); }
-.toast-undo { padding: 3px 8px; font-weight: 600; }
+.toast > button { pointer-events: auto; }
+.toast-duration { font-size: 11px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.toast-undo { padding: 3px 8px; font-weight: 600; white-space: nowrap; }
 .empty { padding: 32px var(--pad); text-align: center; color: var(--dim); }
 .empty-title { font-size: 14px; font-weight: 600; color: var(--orca-foreground); }
 .empty-detail { margin-block: 4px 12px; font-size: 12px; }

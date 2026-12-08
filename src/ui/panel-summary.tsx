@@ -86,7 +86,7 @@ export function Summary({ state, now }: { state: UiState; now: number }) {
         <Action className="field picker-trigger" act="pick-sort-toggle" popup="menu" aria-label={`${t('Sort')}: ${t(SORT_LABELS[state.prefs.sort])}`} aria-haspopup="menu" aria-expanded={state.popover === 'pick-sort'}>
           <span className="grow scope-value">{t(SORT_LABELS[state.prefs.sort])}</span><Glyph name="chevron" /></Action>
         {state.popover === 'pick-sort' && <Menu className="picker-popover" label={t('Sort')}>
-          {SORTS.map(sort => <Choice key={sort} act="sort" value={sort} text={t(SORT_LABELS[sort])} checked={sort === state.prefs.sort} radio />)}</Menu>}
+          {SORTS.map(sort => <Choice key={sort} act="sort" value={sort} text={t(SORT_LABELS[sort])} checked={sort === state.prefs.sort} tabIndex={-1} radio />)}</Menu>}
       </div></div>
       {ready && <CompletedActions state={state} tasks={shown.filter(task => task.done)} />}</section></>}
   </>

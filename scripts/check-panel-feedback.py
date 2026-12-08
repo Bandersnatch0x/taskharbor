@@ -114,7 +114,7 @@ def check_feedback(browser, files, mock, serve, output=None):
             controls.first.click()
             expect(page.locator('#toast')).to_contain_text('Injected undo failure')
             assert controls.evaluate_all('(xs)=>xs.map(x=>x.getAttribute("aria-label"))') == names
-            page.locator('[data-act="toast-close"]').click()
+            page.locator('.toast.danger [data-act="toast-close"]').click()
             page.clock.run_for(6001)
             expect(controls).to_have_count(1)
             expect(controls).to_have_attribute('aria-label', names[1])
@@ -133,8 +133,8 @@ def check_feedback(browser, files, mock, serve, output=None):
             capture(page, 'undo-matching-title-' + language)
             names = controls.evaluate_all('(xs)=>xs.map(x=>x.getAttribute("aria-label"))')
             assert len(set(names)) == 2 and all('Alpha <notes>' in name for name in names), names
-            descriptions = page.locator('.toast-actions > span').all_text_contents()
-            assert len(set(descriptions)) == 2, descriptions
+            descriptions = page.locator('.toast .grow').all_text_contents()
+            assert len(descriptions) == 2 and len(set(descriptions)) == 1, descriptions
             first_undo = page.get_by_role('button', name=names[0], exact=True)
             page.evaluate("fixture.writeError='Injected undo failure'")
             first_undo.click()

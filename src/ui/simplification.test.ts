@@ -4,7 +4,6 @@ import { EMPTY_FORM, fieldsOf, formOf, initialState, parseDraft } from './state.
 import { list } from '../../.scratch/react-render/view-markup.js'
 import { scopeOptions } from './scope.ts'
 import { defaultLaunchWorkspace } from './target.ts'
-import { reviewView } from './review.ts'
 import { reviewPeriod, reviewSnapshot } from '../core/review.ts'
 import type { OrcaProject } from '../protocol.ts'
 
@@ -80,7 +79,7 @@ test('回顾去掉红框导航和冗余元数据，但保留报表与真实性�
   const state = initialState()
   const period = reviewPeriod('2026-11-27', 'day')
   state.review.data = { status: 'ready', period, snapshot: reviewSnapshot({ from: period.from, to: period.to }, [], [], period.to), timezone: 'Asia/Shanghai' }
-  const html = reviewView(state)
+  const html = list({ ...state, screen: 'review' }, period.from)
   for (const removed of ['review-step', 'review-today', 'Snapshot at', 'task filters do not apply', 'End date exclusive']) assert.ok(!html.includes(removed), removed)
   assert.match(html, /History may be incomplete/)
   assert.match(html, /review-export/)

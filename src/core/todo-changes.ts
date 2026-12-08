@@ -90,11 +90,7 @@ export function patchBetween(before: Todo, after: Todo, comparedTo = before): Ex
     .filter(key => key !== 'id') as (keyof Todo)[]
   const changed = fields.filter(field => Object.hasOwn(comparedTo, field) !== Object.hasOwn(after, field) || !equal(comparedTo[field], after[field]))
   if (changed.length === 0) return undefined
-  const expectedFields = comparedFields(changed)
-  const expected: FieldValues = {}
-  for (const field of expectedFields) {
-    expected[field] = { exists: Object.hasOwn(comparedTo, field), value: comparedTo[field] }
-  }
+  const expected = fieldSnapshot(comparedTo, comparedFields(changed))
   const set = Object.fromEntries(changed.filter(field => Object.hasOwn(after, field)).map(field => [field, after[field]])) as Partial<Todo>
   return { kind: 'patch', id: before.id, expected, set, unset: changed.filter(field => !Object.hasOwn(after, field)) }
 }
@@ -114,7 +110,9 @@ export function equal(a: unknown, b: unknown): boolean {
 
 function fieldSnapshot(todo: Todo, fields: readonly (keyof Todo)[]): FieldValues {
   const result: FieldValues = {}
-  for (const field of fields) result[field] = { exists: Object.hasOwn(todo, field), value: todo[field] }
+  for (const field of fields) {
+    result[field] = Object.hasOwn(todo, field) ? { exists: true, value: todo[field] } : { exists: false }
+  }
   return result
 }
 

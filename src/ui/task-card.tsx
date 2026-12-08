@@ -1,7 +1,8 @@
 /** @jsxImportSource react */
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Action, Markup } from './panel-events.tsx'
 import { Glyph, Menu, Tool } from './panel-primitives.tsx'
+import { Picker } from './panel-picker.tsx'
 import { renderMarkdown } from '../core/task-text.ts'
 import { dayOf, deadlineStatus, dueLabel, isDueSoon, localMinute, offsetLabel } from '../core/deadline.ts'
 import { PRIORITY_LABELS } from '../core/todos.ts'
@@ -94,21 +95,21 @@ function TaskCommands({ task, state, model }: { task: Todo; state: UiState; mode
 
 function TaskOperation({ state, task, model }: { state: UiState; task: Todo; model: TaskCardModel }) {
   const t = translator(state.prefs.language)
-  const [destination, select] = useState('')
   const operation = model.action
   if (!operation || (operation.kind !== 'move' && operation.kind !== 'delete')) return null
   const section = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    section.current?.querySelector<HTMLElement>(operation.kind === 'move' ? 'select' : '[data-act="row-close"]')?.focus({ preventScroll: true })
+    section.current?.querySelector<HTMLElement>(operation.kind === 'move' ? '.picker-trigger' : '[data-act="row-close"]')?.focus({ preventScroll: true })
   }, [operation.kind, task.id])
   const targets = state.prefs.lists.filter(item => item.id !== (task.list ?? DEFAULT_LIST))
+  const destination = operation.kind === 'move' && targets.some(item => item.id === operation.destination) ? operation.destination : ''
   const subject = operation.kind === 'delete' ? operation.before : task
   return <section ref={section} className="record-operation" aria-label={t(operation.kind === 'move' ? 'Move to list' : 'Delete')}>
     <header><strong>{t(operation.kind === 'move' ? 'Move to list' : 'Delete')}</strong><Action className="text-button" act="row-close">{t('Keep')}</Action></header>
     <p className="operation-subject">{subject.text}</p>
-    {operation.kind === 'move' ? <><label>{t('Lists')}<select className="field" value={destination} onChange={event => select(event.currentTarget.value)}>
-      <option value="">{t('Move to list')}</option>{targets.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
-      <Action className="button primary" act="move-to" task={task.id} value={destination} disabled={!targets.some(item => item.id === destination)}>{t('Move to list')}</Action></>
+    {operation.kind === 'move' ? <><Picker state={state} field="move-destination" task={task.id} label={t('Lists')} name={t('Move to list')} value={destination}
+      options={[{ value: '', label: t('Move to list') }, ...targets.map(item => ({ value: item.id, label: item.title }))]} />
+      <Action className="button primary" act="move-to" task={task.id} value={destination} disabled={!destination}>{t('Move to list')}</Action></>
       : <><p>{t('Delete this to-do?')}</p><Action className="button danger" act="delete-yes" task={subject.id}>{t('Delete')}</Action></>}
   </section>
 }

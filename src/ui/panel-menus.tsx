@@ -9,11 +9,12 @@ import { translator } from '../core/i18n.ts'
 import { currentList, DUE_FILTERS, DUE_FILTER_LABELS, NO_PROJECT, taskDataReady, type UiState } from './state.ts'
 import { taskQuery } from './task-query.ts'
 
-export function Choice({ act, value, text, checked, radio = false, lead, count }: {
+export function Choice({ act, value, text, checked, radio = false, lead, count, scope, task, disabled, tabIndex }: {
   act: string; value: string; text: string; checked: boolean; radio?: boolean; lead?: ReactNode; count?: number
+  scope?: string; task?: string; disabled?: boolean; tabIndex?: number
 }) {
   return <Action className="menu-item check-item" role={radio ? 'menuitemradio' : 'menuitemcheckbox'}
-    aria-checked={checked} act={act} value={value}><span className="tick">{checked && <Glyph name="check" />}</span>
+    aria-checked={checked} act={act} value={value} scope={scope} task={task} disabled={disabled} tabIndex={tabIndex}><span className="tick">{checked && <Glyph name="check" />}</span>
     {lead}<span className="grow truncate">{text}</span>{count !== undefined && <span className="count">{count}</span>}</Action>
 }
 export function FilterMenu({ state }: { state: UiState }) {

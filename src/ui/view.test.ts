@@ -170,7 +170,7 @@ test('an urgent task edits in its own dialog rather than inside the task row', (
   assert.ok(editing.includes('<dialog class="task-dialog composer"') && editing.includes('data-dialog-kind="edit"'))
   assert.ok(!list(state, NOW).includes('data-input="text"'))
   assert.ok(editing.includes('data-input="text" data-scope="edit"'))
-  assert.ok(editing.includes('<option value="urgent" selected="">Urgent</option>'))
+  assert.match(control(editing, 'pick-priority-toggle'), /aria-label="Priority: Urgent"/)
   assert.ok(editing.includes('>Save</button>'))
 
 })
@@ -459,18 +459,34 @@ test('notifications expose safe text, explicit dismissal and only worker-issued 
   assert.ok(!error.includes('data-act="undo"'))
   state.toast = { tone: 'danger', text: 'A newer error arrived.' }
   state.undoReceipts = [
-    { token: 'conditional-receipt', count: 2, text: 'Deleted {count} done to-dos.', values: { count: 2 } },
-    { token: 'second-receipt', count: 1, text: 'Deleted "{title}".', values: { title: 'Second' } }
+    { token: 'conditional-receipt', count: 2, tone: 'neutral', expiresAt: Date.now() + 9000, text: 'Deleted {count} done to-dos.', values: { count: 2 } },
+    { token: 'second-receipt', count: 1, tone: 'neutral', expiresAt: Date.now() + 9000, text: 'Deleted "{title}".', values: { title: 'Second' } }
   ]
   state.undoPending = ['other-receipt']
   const feedbackWithUndo = toast(state)
   assert.ok(feedbackWithUndo.includes('A newer error arrived.'))
   assert.ok(!control(feedbackWithUndo, 'undo', 'conditional-receipt').includes('disabled'))
   assert.ok(!control(feedbackWithUndo, 'undo', 'second-receipt').includes('disabled'))
-  assert.ok(feedbackWithUndo.includes('Undo window: 9s'))
+  assert.ok(feedbackWithUndo.includes('>9') && feedbackWithUndo.includes('s</small>'))
   state.undoPending = ['conditional-receipt']
   assert.ok(control(toast(state), 'undo', 'conditional-receipt').includes('disabled'))
   assert.ok(!control(toast(state), 'undo', 'second-receipt').includes('disabled'))
+})
+
+test('an undoable import renders its visible message once per token, not once per state owner', () => {
+  const state = stateOf()
+  const values = { count: 2 }
+  state.toast = { tone: 'neutral', text: 'Imported {count} to-dos.', values, undoToken: 'first' }
+  state.undoReceipts = [{ token: 'first', count: 2, tone: 'neutral', text: state.toast.text, values, expiresAt: Date.now() + 9000 }]
+  const visibleMessages = (html: string) => html.match(/class="grow">Imported 2 to-dos\.<\/span>/g)?.length ?? 0
+  assert.equal(visibleMessages(toast(state)), 1)
+  state.undoReceipts = [...state.undoReceipts, { ...state.undoReceipts[0], token: 'second' }]
+  const stacked = toast(state)
+  assert.equal(visibleMessages(stacked), 2)
+  assert.equal((stacked.match(/role="status"/g) ?? []).length, 2)
+  assert.ok(!stacked.replace(/<[^>]*>/g, '').includes('operation'))
+  state.toast = { tone: 'neutral', text: 'Imported {count} to-dos.', values }
+  assert.equal(visibleMessages(toast(state)), 3)
 })
 
 test('concurrent undo receipts keep separate pending tokens and reject duplicate submits', () => {

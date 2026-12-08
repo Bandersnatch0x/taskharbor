@@ -7,6 +7,7 @@ import { fullBackup, MAX_TRANSFER_BYTES, TRANSFER_CHUNK_UNITS } from '../core/ba
 import { parsePrefs } from '../core/prefs.ts'
 import type { StoredLaunch } from '../core/launch-journal.ts'
 import type { Todo } from '../core/types.ts'
+import { taskIntent } from '../ui/task-intent.ts'
 import { WRITE_JOURNAL_KEY } from './writes.ts'
 
 const quiet = { timers: false, now: () => 100, inbox: { path: '/fixture/inbox', take: async () => undefined, ack: async () => undefined } }
@@ -46,6 +47,29 @@ test('activity follows completed commits, repeated requests do not double count,
     const older = await snapshotValue(worker, olderReply)
     assert.deepEqual([...first.items, ...older.items].map(event => event.kind), ['restored', 'archived', 'completed', 'created'])
     assert.equal((await worker.request('activity.list', { limit: 101 })).ok, false)
+  } finally { await worker.deactivate() }
+})
+
+test('manual and Markdown-imported tasks archive through a JSON-compatible panel request', async () => {
+  const host = mockHost({ storage: { todos: [] } })
+  const worker = await mountWorker(createWorker(cli, quiet), { host })
+  try {
+    assert.ok((await worker.request('todo.change', { changes: [{ kind: 'create', todo: task }] })).ok)
+    const imported = await worker.request('todo.import', { source: '- [ ] Imported task !low' })
+    assert.ok(imported.ok)
+    assert.equal(imported.count, 1)
+    const todos = await readTodos(worker)
+    assert.deepEqual(todos.map(todo => [todo.text, todo.priority]), [[task.text, undefined], ['Imported task', 'low']])
+
+    const archivedAt = 200
+    for (const todo of todos) {
+      const input = { changes: taskIntent(todo, { kind: 'archive', at: archivedAt }) }
+      assert.deepEqual(input, JSON.parse(JSON.stringify(input)))
+      const archived = await worker.request('todo.change', input)
+      assert.ok(archived.ok && archived.undo)
+      assert.deepEqual(archived.conflicts, [])
+    }
+    assert.deepEqual(await readTodos(worker), todos.map(todo => ({ ...todo, archivedAt })))
   } finally { await worker.deactivate() }
 })
 

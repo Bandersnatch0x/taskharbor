@@ -26,6 +26,7 @@ import {
   initialState,
   parseDraft,
   parsePrefs,
+  PICKER_FIELDS,
   removeUndoPending,
   renameList,
   type Prefs,
@@ -41,7 +42,7 @@ import { validScope } from './scope.ts'
 import { reviewPeriod, reviewMarkdown, REVIEW_METRICS } from '../core/review.ts'
 import { currentReview } from './review.ts'
 import { handlePanelKeyboard, type KeyboardFocusAction } from './panel-keyboard.ts'
-import { handlePanelInput } from './panel-input.ts'
+import { handlePanelInput, handlePickerSelection, type PanelInputContext } from './panel-input.ts'
 import { ask, report, unwrap } from './panel-request.ts'
 import { createSnapshotReader } from './panel-snapshot.ts'
 import { prepareBackupTransfer } from './panel-backup.ts'
@@ -101,7 +102,7 @@ function dismissRow(): void {
   const action = state.row
   if (action?.kind === 'launch' && action.busy) return
   if (action?.kind === 'edit') return closeForm('edit')
-  state.row = null
+  closeTransientRow()
   publish()
   if (action) focusAction({ act: action.kind === 'launch' ? 'launch' : 'menu', id: action.id })
 }
@@ -137,7 +138,10 @@ function publish(): void {
     dialogOrigin = focused?.dataset.act ? { act: focused.dataset.act, id: focused.dataset.id, value: focused.dataset.value }
       : state.adding ? { act: 'add-toggle' } : row ? { act: row.kind === 'launch' ? 'launch' : 'edit', id: row.id } : undefined
   }
-  if (model?.key !== dialogKey) textCommands.close()
+  if (model?.key !== dialogKey) {
+    textCommands.close()
+    if (dialogKey) state.popover = null
+  }
   if (model && model.key !== dialogKey) dialogVersion++
   const version = dialogVersion
   dialogKey = model?.key
@@ -155,7 +159,7 @@ function scheduleClock(now: number): void {
     if (boundary !== undefined) delay = Math.min(delay, boundary - now)
   }
   clockTimer = setTimeout(() => {
-    if (state.popover || state.renaming || document.activeElement?.matches('#summary select')) {
+    if (state.popover || state.renaming) {
       scheduleClock(Date.now())
       return
     }
@@ -435,6 +439,7 @@ function closeForm(scope: string): void {
 
 function closeTransientRow(): void {
   if (state.row?.kind !== 'edit') state.row = null
+  if (state.popover === 'pick-move-destination') state.popover = null
 }
 
 // --- sending to agents and opening workspaces ----------------------------------------------
@@ -542,7 +547,7 @@ async function openLaunch(todo: Todo): Promise<void> {
   if (state.row !== action) return
   state.row = { ...action, form: defaultLaunchWorkspace(action.form, state.projects, state.focusedWorkspaceId), busy: false, result: state.launches.find(result => result.todoId === todo.id && result.state === 'unknown') }
   publish()
-  host.querySelector<HTMLElement>('.launch-form select:not(:disabled), .launch-form [role="status"]')?.focus()
+  host.querySelector<HTMLElement>('.launch-form .picker-trigger:not(:disabled), .launch-form [role="status"]')?.focus()
 }
 
 async function previewLaunch(): Promise<void> {
@@ -838,6 +843,11 @@ function toggleMenu(kind: UiState['popover'], control: HTMLElement): void {
   renderMenu(control)
 }
 
+function togglePicker(kind: UiState['popover'], control: HTMLElement): void {
+  toggleMenu(kind, control)
+  host.querySelector<HTMLElement>('.picker-popover [role="menuitemradio"][aria-checked="true"]:not(:disabled)')?.focus()
+}
+
 const navigationCommands: Record<string, Command> = {
   screen: ({ value }) => {
     if (value !== 'tasks' && value !== 'calendar' && value !== 'review') return
@@ -870,18 +880,12 @@ const navigationCommands: Record<string, Command> = {
     if (!validScope(scope) || value !== 'overdue' && value !== 'today') return
     setPrefs({ scope, due: value, view: 'open' }); closeTransientRow(); state.confirmClear = false; state.popover = null; publish()
   },
-  'pick-scope-toggle': ({ control }) => {
-    toggleMenu('pick-scope', control)
-    host.querySelector<HTMLElement>('.picker-popover [role="menuitemradio"][aria-checked="true"]')?.focus()
-  },
+  'pick-scope-toggle': ({ control }) => togglePicker('pick-scope', control),
   'pick-scope': ({ value }) => {
     if (!validScope(value)) return
     setPrefs({ scope: value }); closeTransientRow(); state.confirmClear = false; state.popover = null; publish(); focusAction({ act: 'pick-scope-toggle' })
   },
-  'pick-sort-toggle': ({ control }) => {
-    toggleMenu('pick-sort', control)
-    host.querySelector<HTMLElement>('[data-act="sort"][aria-checked="true"]')?.focus()
-  },
+  'pick-sort-toggle': ({ control }) => togglePicker('pick-sort', control),
   'title-edit': startRename,
   'list-pick': ({ value }) => { pickList(value); focusAction(menuOrigin) },
   'list-new': () => { setPrefs(addList(state.prefs, `l${newId()}`, 'New list')); closeTransientRow(); session.startRename(); publish() },
@@ -900,6 +904,17 @@ const formCommands: Record<string, Command> = {
   'edit': ({ task }) => editTask(task),
   'edit-deadline': ({ task }) => editTask(task, true),
   'refresh-directory': () => { void loadProjects() },
+}
+for (const field of PICKER_FIELDS) {
+  const picker = `pick-${field}` as const
+  formCommands[`${picker}-toggle`] = ({ control }) => togglePicker(picker, control)
+  formCommands[picker] = ({ scope, value, control }) => {
+    if (state.popover !== picker) return
+    state.popover = null
+    if (control.getAttribute('aria-checked') === 'true') publish()
+    else handlePickerSelection(field, value, scope, control.dataset.id, inputContext)
+    focusAction(menuOrigin)
+  }
 }
 for (const kind of ['project', 'workspace'] as const) {
   formCommands[`pick-${kind}-toggle`] = ({ scope, control }) => {
@@ -930,7 +945,7 @@ const taskCommands: Record<string, Command> = {
   done: ({ task }) => { if (task) { void completeTodo(task, !task.done); closeTransientRow(); publish() } },
   archive: ({ task }) => { if (task) { closeTransientRow(); void saveChanges(taskIntent(task, { kind: 'archive', at: Date.now() }), 'Archived "{title}".', { title: titleOf(task) }); publish() } },
   restore: ({ task }) => { if (task) { closeTransientRow(); void saveChanges(taskIntent(task, { kind: 'restore' })); publish() } },
-  'move-list': ({ task }) => { if (task) { state.row = { kind: 'move', id: task.id }; publish() } },
+  'move-list': ({ task }) => { if (task) { state.row = { kind: 'move', id: task.id, destination: '' }; publish() } },
   'move-to': ({ task, value }) => {
     const list = state.prefs.lists.find(item => item.id === value)
     if (!task || task.archivedAt !== undefined || !list) return
@@ -1050,7 +1065,7 @@ const transferCommands: Record<string, Command> = {
     if (!receipt) return
     notices.dismiss(); void undoTodos(receipt)
   },
-  'toast-close': notices.dismiss,
+  'toast-close': ({ control }) => control.dataset.value ? notices.dismissUndo(control.dataset.value) : notices.dismiss(),
 }
 
 const commands: Partial<Record<string, Command>> = { ...navigationCommands, ...formCommands, ...taskCommands, ...launchCommands, ...informationCommands, ...transferCommands }
@@ -1083,7 +1098,7 @@ function outside(target: Element): void {
     state.remindersOpen = false
     changed = true
   }
-  if (!inside('menu') && !target.closest('dialog')) {
+  if (!inside('menu')) {
     if (state.popover || state.row?.kind === 'menu') {
       state.popover = null
       if (state.row?.kind === 'menu') state.row = null
@@ -1093,22 +1108,18 @@ function outside(target: Element): void {
   if (changed) publish()
 }
 
-function onInput(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): void {
-  handlePanelInput(field, {
-    state,
-    host,
-    formIn,
-    changeForm,
-    setPrefs,
-    closeTransientRow,
-    publish,
-    loadReview,
-    syncText,
-    inputText: field => textCommands.input(field),
-    renameValue: value => session.renameValue(value),
-    grow,
-    focusField,
-  })
+const inputContext: PanelInputContext = {
+  state,
+  host,
+  formIn,
+  changeForm,
+  setPrefs,
+  publish,
+  loadReview,
+  syncText,
+  inputText: field => textCommands.input(field),
+  renameValue: value => session.renameValue(value),
+  grow,
 }
 
 // --- start ---------------------------------------------------------------------------------
@@ -1153,7 +1164,7 @@ const events: PanelEvents = {
     return () => { protectedNodes[kind].delete(node) }
   },
   action: (name, control) => { if (!closed) dispatch(name, control) },
-  input: field => { if (!closed) onInput(field) },
+  input: field => { if (!closed) handlePanelInput(field, inputContext) },
   key: event => { if (!closed) keyboard(event) },
   backdrop: outside,
   rename: endRename,

@@ -3,7 +3,7 @@ import { assert, test } from 'orca/testing'
 import { scopeOptions, groupLabel } from './scope.ts'
 import { initialState, formOf } from './state.ts'
 import { ageOf, list, summary } from '../../.scratch/react-render/view-markup.js'
-import { currentReview, reviewView } from './review.ts'
+import { currentReview } from './review.ts'
 import { reviewMarkdown, reviewPeriod, reviewSnapshot } from '../core/review.ts'
 import type { Todo } from '../core/types.ts'
 
@@ -38,7 +38,7 @@ test('task, calendar and report use the same localized scope labels, including e
   const period = reviewPeriod('2026-11-20', 'day')
   const snapshot = reviewSnapshot({ from: period.from, to: period.to }, [task], [], now)
   state.review.data = { status: 'ready', snapshot, period, timezone: 'UTC' }
-  assert.match(reviewView(state), /Save &lt;name&gt; · local · 未选择工作区/)
+  assert.match(list(state, now), /Save &lt;name&gt; · local · 未选择工作区/)
   const report = currentReview(state)!
   assert.equal(report.scope.id, 'only:["local","gone"]')
   assert.equal(report.scope.label, 'Save <name> · local · 未选择工作区')

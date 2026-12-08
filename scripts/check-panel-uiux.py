@@ -16,6 +16,75 @@ LONG_TAG = 'unbrokentag' * 24
 LONG_TITLE = '长列表名称 Mixed list title ' * 6
 
 
+def check_notices(page, output: Path, prefix: str, language: str) -> dict:
+    page.clock.install(time='2026-12-08T00:00:00Z')
+    page.clock.pause_at('2026-12-08T00:00:01Z')
+    page.evaluate('sessionStorage.setItem("todos", "[]")')
+    page.reload()
+    expect(page.locator('.row')).to_have_count(0)
+    message = '已导入 2 项任务。' if language == 'zh-CN' else 'Imported 2 to-dos.'
+
+    def import_tasks(batch: str) -> None:
+        backup = {'format': 'taskharbor', 'version': 1, 'lists': [], 'todos': [
+            {'id': batch + str(index), 'text': 'Notice fixture ' + batch + str(index), 'done': False, 'createdAt': index}
+            for index in range(2)
+        ]}
+        page.locator('#import-file').set_input_files({'name': 'notices.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode('utf-8')})
+
+    import_tasks('first')
+    expect(page.locator('.row')).to_have_count(2)
+    expect(page.locator('#toast').get_by_text(message, exact=True)).to_have_count(1)
+    page.screenshot(path=str(output / f'{prefix}-notice-single.png'))
+    expect(page.locator('.toast[role="status"]')).to_have_count(1)
+    expect(page.locator('.toast-duration')).to_have_text('9s')
+    page.clock.run_for(2000)
+    expect(page.locator('.toast-duration')).to_have_text('7s')
+    import_tasks('second')
+    expect(page.locator('.row')).to_have_count(4)
+    expect(page.locator('#toast').get_by_text(message, exact=True)).to_have_count(2)
+    expect(page.locator('.toast[role="status"]')).to_have_count(2)
+    expect(page.locator('.toast-duration')).to_have_text(['7s', '9s'])
+    facts = page.locator('.toast').evaluate_all('''rows => rows.map(row => {
+        const box = el => {const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,height:r.height}};
+        return {row:box(row),message:box(row.querySelector('.grow')),undo:box(row.querySelector('[data-act="undo"]')),duration:box(row.querySelector('.toast-duration')),close:box(row.querySelector('[data-act="toast-close"]')),client:row.clientWidth,scroll:row.scrollWidth};
+    })''')
+    for fact in facts:
+        assert fact['scroll'] <= fact['client'], fact
+        assert all(abs(fact['message']['y'] + fact['message']['height'] / 2 - fact[key]['y'] - fact[key]['height'] / 2) < 2 for key in ['undo', 'duration', 'close']), fact
+        assert fact['row']['right'] <= page.viewport_size['width'], fact
+    assert facts[1]['row']['y'] >= facts[0]['row']['bottom'], facts
+    names = page.locator('[data-act="undo"]').evaluate_all('buttons=>buttons.map(button=>button.getAttribute("aria-label"))')
+    assert len(set(names)) == 2, names
+    page.screenshot(path=str(output / f'{prefix}-notice-stacked.png'))
+    page.locator('[data-act="undo"]').first.focus()
+    page.keyboard.press('Tab')
+    expect(page.locator('[data-act="toast-close"]').first).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page.locator('.toast')).to_have_count(1)
+    expect(page.locator('.toast-duration')).to_have_text('9s')
+    page.locator('[data-act="undo"]').focus()
+    page.keyboard.press('Enter')
+    expect(page.locator('.row')).to_have_count(2)
+    expect(page.locator('.toast')).to_have_count(0)
+    import_tasks('third')
+    expect(page.locator('.row')).to_have_count(4)
+    expect(page.locator('.toast-duration')).to_have_text('9s')
+    page.clock.run_for(8000)
+    expect(page.locator('.toast-duration')).to_have_text('1s')
+    page.clock.run_for(999)
+    expect(page.locator('.toast')).to_have_count(1)
+    page.clock.run_for(1)
+    expect(page.locator('.toast')).to_have_count(0)
+    page.locator('#import-file').set_input_files({'name': 'empty.md', 'mimeType': 'text/markdown', 'buffer': b''})
+    expect(page.locator('.toast')).to_have_count(1)
+    expect(page.locator('.toast-duration')).to_have_count(0)
+    page.clock.run_for(3999)
+    expect(page.locator('.toast')).to_have_count(1)
+    page.clock.run_for(1)
+    expect(page.locator('.toast')).to_have_count(0)
+    return {'singleVisibleMessages': 1, 'stackedVisibleMessages': 2, 'countdown': [9, 7, 1], 'ordinaryNoticeMs': 4000, 'undoNoticeMs': 9000, 'keyboardUndoAndDismiss': True, 'layout': facts}
+
+
 def run(output: Path, strict: bool = True) -> None:
     output.mkdir(parents=True, exist_ok=True)
     files = checks.assets()
@@ -62,8 +131,8 @@ def run(output: Path, strict: bool = True) -> None:
                         expect(page.locator('.review-metrics')).to_be_visible()
                         for name, message in [('long-error', 'Disk offline ' + 'unbroken' * 180), ('chinese-error', '诊断内容不可用，保留原文。' * 100), ('path-error', '/synthetic/diagnostics/' * 100), ('short-error', 'Disk offline')]:
                             page.evaluate('message=>{fixture.reviewError=message}', message)
-                            mode = page.locator('[data-input="review-mode"]')
-                            mode.select_option('day' if mode.input_value() == 'week' else 'week')
+                            page.locator('[data-act="pick-review-mode-toggle"]').click()
+                            page.locator('[data-act="pick-review-mode"][aria-checked="false"]').click()
                             expect(page.locator('.review-panel [role="alert"]')).to_contain_text(message)
                             facts = page.evaluate('''() => {
                                 const retry=document.querySelector('[data-act="review-refresh"]'),details=document.querySelector('.review-diagnostic'),r=retry.getBoundingClientRect();
@@ -136,6 +205,7 @@ def run(output: Path, strict: bool = True) -> None:
                         page.reload()
                         expect(page.locator('.row')).to_have_count(1)
                         page.screenshot(path=str(output / f'{prefix}-single-task.png'))
+                        results.append({'case': prefix, 'issue': 'NOTICE', 'passed': True, 'facts': check_notices(page, output, prefix, language)})
     report = {'surface': 'production bundle / isolated host fixture', 'files': {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in ['panel/build/app.js', 'panel/panel.css', 'panel/build/controls.css']}, 'results': results, 'pageErrors': errors}
     (output / 'evidence.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     failed = [row for row in results if not row['passed']]

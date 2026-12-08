@@ -1,5 +1,6 @@
-"""Compare the real bundle's sort and scope controls in isolated browser fixtures."""
+"""Compare the real bundle's pickers in isolated browser fixtures."""
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -16,6 +17,11 @@ MENU = ['background-color', 'color', 'border', 'border-radius', 'padding', 'box-
 ITEM = ['min-height', 'font-family', 'font-size', 'line-height', 'padding', 'border-radius', 'background-color', 'color', 'outline', 'opacity', 'gap']
 VALUE = ['white-space', 'overflow', 'text-overflow', 'min-width']
 ORDER = {'newest': ['b', 'c', 'a'], 'oldest': ['a', 'c', 'b'], 'manual': ['a', 'b', 'c'], 'priority': ['b', 'c', 'a'], 'due': ['b', 'a', 'c']}
+FIELD_NAMES = {
+    'priority': ('Priority', '优先级'), 'remind-before': ('Reminder timing', '提醒时间'), 'deadline-offset': ('UTC offset', 'UTC 偏移'),
+    'launch-project': ('Launch Project', '启动项目'), 'launch-workspace': ('Launch Worktree', '启动工作区'), 'launch-agent': ('Launch Agent', '启动 Agent'),
+    'move-destination': ('Move to list', '移至列表'), 'review-mode': ('Review period', '回顾周期'),
+}
 
 
 def styles(locator, properties):
@@ -33,6 +39,199 @@ def check_requests(page, result):
     result['requestKinds'] = sorted(set(result.get('requestKinds', [])) | {call[0] for call in calls})
 
 
+def picker(page, field):
+    return page.locator(f'button[data-act="pick-{field}-toggle"]')
+
+
+def picker_item(page, field, value):
+    return page.locator(f'.picker-popover [data-act="pick-{field}"][data-value={json.dumps(value)}]')
+
+
+def crop_picker(page, trigger, menu):
+    field = trigger.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " form-field ")][1]').bounding_box()
+    popup = menu.bounding_box()
+    left = max(0, min(field['x'], popup['x']) - 8)
+    top = max(0, min(field['y'], popup['y']) - 8)
+    right = min(page.viewport_size['width'], max(field['x'] + field['width'], popup['x'] + popup['width']) + 8)
+    bottom = min(page.viewport_size['height'], max(field['y'] + field['height'], popup['y'] + popup['height']) + 8)
+    return page.screenshot(clip={'x': left, 'y': top, 'width': right - left, 'height': bottom - top})
+
+
+def save_comparison(page, path, captures):
+    encoded = page.evaluate('''async captures => {
+        const images = await Promise.all(captures.map(async ([label, data]) => {
+            const image = new Image(); image.src = 'data:image/png;base64,' + data; await image.decode(); return {label, image};
+        }));
+        const canvas = document.createElement('canvas'), context = canvas.getContext('2d'), gap = 10, caption = 22;
+        const width = Math.max(...images.map(({image}) => image.width));
+        const rows = [images.slice(0, 3), images.slice(3, 6), images.slice(6)];
+        canvas.width = 3 * width + 4 * gap;
+        canvas.height = rows.reduce((height, row) => height + Math.max(...row.map(({image}) => image.height)) + gap + caption, gap);
+        const body = getComputedStyle(document.body);
+        context.fillStyle = body.backgroundColor; context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = body.color; context.font = `600 13px ${body.fontFamily}`;
+        let y = gap;
+        for (const row of rows) {
+            row.forEach(({label, image}, i) => {
+                const x = gap + i * (width + gap);
+                context.fillText(label, x + 8, y + 15);
+                context.drawImage(image, x, y + caption);
+            });
+            y += Math.max(...row.map(({image}) => image.height)) + gap + caption;
+        }
+        return canvas.toDataURL('image/png').split(',')[1];
+    }''', [(label, base64.b64encode(capture).decode('ascii')) for label, capture in captures])
+    path.write_bytes(base64.b64decode(encoded))
+
+
+def check_converted_pickers(page, output, name, language, baseline):
+    menu = page.locator('.picker-popover[role="menu"]')
+    scope = picker(page, 'scope')
+    chinese = language == 'zh-CN'
+    scope.press('Enter')
+    captures = [('范围' if chinese else 'Scope', crop_picker(page, scope, menu))]
+    page.keyboard.press('Escape')
+    measurements = {}
+    expect(page.locator('select')).to_have_count(0)
+
+    def compare(field):
+        trigger = picker(page, field)
+        label = FIELD_NAMES[field][chinese]
+        expect(page.locator('select')).to_have_count(0)
+        expect(trigger).to_have_attribute('aria-haspopup', 'menu')
+        value_before = trigger.inner_text()
+        expect(trigger).to_have_accessible_name(f'{label}: {value_before}')
+        trigger.scroll_into_view_if_needed()
+        page.mouse.move(1, 1)
+        trigger.evaluate('el=>el.blur()')
+        closed = styles(trigger, TRIGGER)
+        assert closed == baseline['trigger']['scope']['closed'], (field, closed, baseline['trigger']['scope']['closed'])
+        assert styles(trigger.locator('.scope-value'), VALUE) == baseline['trigger']['scope']['value'], field
+        assert styles(trigger.locator('svg.icon'), ['width', 'height', 'stroke-width']) == baseline['trigger']['scope']['arrow'], field
+        trigger.focus()
+        page.keyboard.press('ArrowRight')
+        focused = styles(trigger, TRIGGER)
+        assert focused == baseline['trigger']['scope']['focus'], (field, focused, baseline['trigger']['scope']['focus'])
+        page.keyboard.press('Enter')
+        expect(trigger).to_have_attribute('aria-expanded', 'true')
+        expect(menu).to_have_accessible_name(label)
+        expect(menu).to_have_attribute('id', trigger.get_attribute('aria-controls'))
+        selected = menu.get_by_role('menuitemradio', checked=True)
+        other = menu.get_by_role('menuitemradio', checked=False).first
+        expect(selected).to_be_focused()
+        expect(selected.locator('.tick svg')).to_have_count(1)
+        expect(other.locator('.tick svg')).to_have_count(0)
+        record = {'trigger': closed, 'focus': focused, 'container': styles(menu, MENU), 'selected': styles(selected, ITEM), 'unselected': styles(other, ITEM)}
+        for part in ['container', 'selected', 'unselected']:
+            assert record[part] == baseline['menus']['scope'][part], (field, part, record[part], baseline['menus']['scope'][part])
+        assert menu.evaluate('el=>{const r=el.getBoundingClientRect();return [r.top + 8,r.bottom - 8].every(y=>el.contains(document.elementFromPoint(r.left + 8,y)))}'), field
+        captures.append((label, crop_picker(page, trigger, menu)))
+        record['options'] = menu.get_by_role('menuitemradio').all_text_contents()
+        measurements[field] = record
+        page.keyboard.press('Escape')
+        expect(menu).to_have_count(0)
+        expect(trigger).to_be_focused()
+        expect(trigger).to_have_text(value_before)
+
+    page.locator('.task-entry-toolbar [data-act="add-toggle"]').click()
+    dialog = page.locator('dialog[open]')
+    priority = picker(page, 'priority')
+    due = dialog.locator('[data-input="deadline-local"]')
+    expect(due).to_have_attribute('type', 'datetime-local')
+    expect(priority, 'Priority must use the same menu as Scope').to_be_visible(timeout=2000)
+    due.focus()
+    for _ in range(8):
+        page.keyboard.press('Tab')
+        if priority.evaluate('el=>document.activeElement===el'):
+            break
+    expect(priority).to_be_focused()
+    compare('priority')
+    assert measurements['priority']['options'] == (['无优先级', '紧急', '高', '中', '低'] if chinese else ['No priority', 'Urgent', 'High', 'Medium', 'Low'])
+    page.keyboard.press('Space')
+    expect(picker_item(page, 'priority', 'none')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(picker_item(page, 'priority', 'urgent')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(picker_item(page, 'priority', 'high')).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(menu).to_have_count(0)
+    expect(priority).to_be_focused()
+    expect(priority).to_have_text('高' if chinese else 'High')
+    page.keyboard.press('Enter')
+    page.keyboard.press('ArrowUp')
+    expect(picker_item(page, 'priority', 'urgent')).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(dialog).to_be_visible()
+    expect(priority).to_be_focused()
+    expect(priority).to_have_text('高' if chinese else 'High')
+    page.keyboard.press('Space')
+    page.keyboard.press('Tab')
+    expect(menu).to_have_count(0)
+    expect(dialog.locator('[data-input="tags"]')).to_be_focused()
+    due.fill('0001-01-01T00:00')
+    picker(page, 'remind-before').press('Enter')
+    expect(picker_item(page, 'remind-before', '5')).to_be_disabled()
+    page.keyboard.press('End')
+    expect(picker_item(page, 'remind-before', '0')).to_be_focused()
+    page.keyboard.press('Escape')
+    due.fill('2026-11-01T01:30')
+    compare('deadline-offset')
+    compare('remind-before')
+    visual.checks.pick_value(page, 'deadline-offset', '1793514600000')
+    visual.checks.pick_value(page, 'remind-before', '15')
+    dialog.locator('[data-input="task-title"]').fill('Picker regression')
+    dialog.locator('[data-act="form-submit"]').click()
+    expect(dialog).to_have_count(0)
+    saved = page.evaluate('JSON.parse(sessionStorage.getItem("todos")).find(row=>row.text==="Picker regression")')
+    assert (saved['priority'], saved['deadlineAt'], saved['remindBeforeMinutes']) == ('high', 1793514600000, 15), saved
+
+    long_project = 'Worktree selection ' * 14
+    page.evaluate('name=>fixture.projects.push({id:"long-picker",hostId:"local",name,kind:"git",path:"/fixture",workspaces:[]})', long_project)
+    row = page.locator('.row[data-id="a"]')
+    row.locator('[data-act="launch"]').click()
+    expect(dialog).to_be_visible()
+    compare('launch-project')
+    compare('launch-workspace')
+    compare('launch-agent')
+    project = picker(page, 'launch-project')
+    project.click()
+    long_option = picker_item(page, 'launch-project', '["local","long-picker"]')
+    assert long_option.locator('.truncate').evaluate('el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).whiteSpace==="nowrap" && getComputedStyle(el).textOverflow==="ellipsis"')
+    long_option.click()
+    assert project.locator('.scope-value').evaluate('el=>el.scrollWidth>el.clientWidth'), 'Long selection must truncate in the trigger'
+    visual.checks.pick_value(page, 'launch-project', '["local","p1"]')
+    visual.checks.pick_value(page, 'launch-workspace', '["local","p1","w"]')
+    visual.checks.pick_value(page, 'launch-agent', 'gemini')
+    page.evaluate('()=>{fixture.prepareGate=new Promise(resolve=>fixture.releasePrepare=resolve)}')
+    dialog.locator('[data-act="launch-preview"]').click()
+    for field in ['launch-project', 'launch-workspace', 'launch-agent']:
+        expect(picker(page, field)).to_be_disabled()
+    page.evaluate('fixture.releasePrepare()')
+    expect(dialog.locator('.launch-summary')).to_contain_text('gemini')
+    expect(dialog.locator('select')).to_have_count(0)
+    page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
+    assert not page.evaluate('fixture.calls.some(([kind])=>kind==="launch.submit")')
+
+    row.locator('[data-act="menu"]').click()
+    row.locator('[data-act="move-list"]').click()
+    confirm = row.locator('[data-act="move-to"]')
+    expect(confirm).to_be_disabled()
+    compare('move-destination')
+    visual.checks.pick_value(page, 'move-destination', 'work')
+    expect(confirm).to_be_enabled()
+    assert page.evaluate('!JSON.parse(sessionStorage.getItem("todos")).find(row=>row.id==="a").list')
+    row.locator('[data-act="row-close"]').click()
+
+    page.locator('[data-act="screen"][data-value="review"]').click()
+    expect(page.locator('[data-input="review-day"]')).to_have_attribute('type', 'date')
+    compare('review-mode')
+    visual.checks.pick_value(page, 'review-mode', 'day')
+    expect(page.locator('.review-heading h2')).to_contain_text('日报' if chinese else 'Daily review')
+    save_comparison(page, output / f'{name}-all-selects.png', captures)
+    return measurements
+
+
 def check_case(page, output, name, language):
     binding = {'kind': 'workspace', 'hostId': 'local', 'projectId': 'p1', 'projectName': 'web', 'workspaceId': 'w', 'workspaceName': 'local fix'}
     rows = [
@@ -41,13 +240,18 @@ def check_case(page, output, name, language):
         {'id': 'c', 'text': 'Gamma', 'done': False, 'createdAt': 2, 'priority': 'medium'},
     ]
     page.goto(visual.checks.ORIGIN + '/panel/index.html')
-    page.evaluate('([rows,language])=>{sessionStorage.clear();sessionStorage.setItem("todos",JSON.stringify(rows));sessionStorage.setItem("prefs",JSON.stringify({language,scope:"all",sort:"newest",view:"open"}));}', [rows, language])
+    page.evaluate('([rows,language])=>{sessionStorage.clear();sessionStorage.setItem("todos",JSON.stringify(rows));sessionStorage.setItem("prefs",JSON.stringify({language,scope:"all",sort:"newest",view:"open",lists:[{id:"default",title:"Inbox"},{id:"work",title:"Work"}]}));}', [rows, language])
     page.reload()
     expect(page.locator('.rows .row')).to_have_count(3)
     page.evaluate('document.fonts.ready')
     sort = page.locator('button[data-act="pick-sort-toggle"]')
     scope = page.locator('button[data-act="pick-scope-toggle"]')
     expect(sort, 'Sort must expose the same custom menu interaction as Scope').to_be_visible(timeout=2000)
+    page.locator('.task-entry-toolbar [data-act="add-toggle"]').click()
+    dialog = page.get_by_role('dialog')
+    expect(dialog.locator('[data-act="pick-priority-toggle"]'), 'Priority must expose the same custom menu interaction as Scope').to_be_visible(timeout=2000)
+    page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
     result = {'language': language, 'trigger': {}, 'menus': {}, 'orders': {}, 'disabledProbe': 'DOM-only style probe, not a production disabled-state transition'}
     for label, trigger in [('scope', scope), ('sort', sort)]:
         page.locator('.list-identity').click()
@@ -162,6 +366,8 @@ def check_case(page, output, name, language):
     assert visible_ids(page) == ORDER['due']
     assert page.evaluate('JSON.parse(sessionStorage.getItem("todos"))') == rows
     check_requests(page, result)
+    result['convertedFields'] = check_converted_pickers(page, output, name, language, result)
+    page.locator('[data-act="screen"][data-value="tasks"]').click()
     page.evaluate('sessionStorage.setItem("todos","[]")')
     page.reload()
     expect(page.locator('.rows .row')).to_have_count(0)
@@ -186,7 +392,7 @@ def run(surface, output, smoke=False):
         with sync_playwright() as driver, driver.chromium.launch() as browser:
             for theme, width, language in variants:
                 name = f'{theme}-{width}-{language}'
-                with browser.new_context(viewport={'width': width, 'height': 900}, locale='en-US', color_scheme=theme, reduced_motion='reduce', service_workers='block') as context:
+                with browser.new_context(viewport={'width': width, 'height': 900}, locale='en-US', timezone_id='America/New_York', color_scheme=theme, reduced_motion='reduce', service_workers='block') as context:
                     context.route('**/*', lambda route: visual.checks.serve(route, files))
                     context.add_init_script(visual.checks.MOCK)
                     context.add_init_script('for(const project of fixture.projects)for(const workspace of project.workspaces)workspace.uniqueId=true;')

@@ -4,7 +4,7 @@
 <p align="center"><strong>把任务放回正确的工作区，把 Agent 结果交给人验收。</strong></p>
 <p align="center">Orca 本地任务插件 · 中文 / English · MIT</p>
 <p align="center">
-  <img alt="TaskHarbor v0.0.1 preview" src="https://img.shields.io/badge/version-v0.0.1--preview-365f50?style=flat-square" />
+  <img alt="TaskHarbor v0.0.2 preview" src="https://img.shields.io/badge/version-v0.0.2--preview-365f50?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-365f50?style=flat-square" /></a>
   <a href="docs/README.md"><img alt="Documentation" src="https://img.shields.io/badge/docs-guide-365f50?style=flat-square" /></a>
 </p>
@@ -13,7 +13,7 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ![TaskHarbor 任务与人工验收](assets/taskharbor-panel.png)
 
-> **0.0.1 候选版本。** 尚未发布或进入插件索引，真实 Orca 宿主验收仍待完成。截图使用隔离视觉夹具和虚构数据；[截图回执](docs/SCREENSHOT-RECEIPT.json)记录生成输入与图片指纹。
+> **0.0.2 候选版本。** 发布、插件索引和真实 Orca 验收待完成。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
 
 ## 功能
 
@@ -41,10 +41,10 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 插件清单声明 **Orca ≥ 1.4.248**；候选版本尚未完成真实 Orca 验收。发布后可从插件仓库安装：
 
 ```powershell
-orca plugin install Bandersnatch0x/taskharbor@v0.0.1
+orca plugin install Bandersnatch0x/taskharbor@v0.0.2
 ```
 
-Orca 会显示所需权限；确认来源和权限后按宿主提示批准。首次自动索引可能延迟，可查看[插件索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)。也可下载 [v0.0.1 发行附件](https://github.com/Bandersnatch0x/taskharbor/releases/tag/v0.0.1)，解压后执行：
+Orca 会显示所需权限。确认来源和权限后按宿主提示批准。首次自动索引可能延迟，可查看[插件索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)。发布后也可下载并解压 [v0.0.2 发行附件](https://github.com/Bandersnatch0x/taskharbor/releases/tag/v0.0.2)，再运行以下命令。
 
 ```powershell
 orca plugin check ./taskharbor-plugin
