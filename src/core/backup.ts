@@ -14,15 +14,15 @@ export const TRANSFER_CHUNK_UNITS = 8 * 1024
 export const DOWNLOAD_CHUNK_UNITS = 64 * 1024
 export const TRANSFER_INTERVAL_MS = 250
 
-export function fullBackup(todos: readonly Todo[], lists: readonly ListName[], history: BackupHistory, at: number): string {
+export function fullBackup(todos: readonly Todo[], lists: readonly ListName[], history: BackupHistory, at: number, preserved: readonly unknown[] = []): string {
   const legacy = JSON.parse(exportJson(todos, lists, at)) as Record<string, unknown>
-  const source = JSON.stringify({ ...legacy, version: 2, activity: parseActivity(history.activity), launches: parseLaunchJournal(history.launches) }, null, 2)
+  const source = JSON.stringify({ ...legacy, version: 2, preserved, activity: parseActivity(history.activity), launches: parseLaunchJournal(history.launches) }, null, 2)
   backupHistory(source)
   if (new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) throw new Error('The full backup exceeds the 16 MiB file limit. No history was truncated.')
   return source
 }
 
-export function backupHistory(source: string): BackupHistory | undefined {
+export function backupHistory(source: string): (BackupHistory & { preserved: unknown[] }) | undefined {
   let raw: unknown
   try { raw = JSON.parse(source) } catch { return undefined }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -39,7 +39,9 @@ export function backupHistory(source: string): BackupHistory | undefined {
     if (!item || typeof item !== 'object' || !('id' in item) || !validId(item.id) || ids.has(item.id) || !('title' in item) || typeof item.title !== 'string') throw new Error('Invalid backup lists.')
     ids.add(item.id)
   }
-  return { activity: parseActivity(backup.activity), launches: parseLaunchJournal(backup.launches) }
+  const preserved = Object.hasOwn(backup, 'preserved') ? backup.preserved : []
+  if (!Array.isArray(preserved) || parseTodos(preserved).length) throw new Error('Invalid backup preserved records.')
+  return { activity: parseActivity(backup.activity), launches: parseLaunchJournal(backup.launches), preserved }
 }
 
 export function mergeHistory(current: BackupHistory, incoming: BackupHistory): BackupHistory {

@@ -6,6 +6,7 @@ import { parseTodoChanges, undoToken } from './todo-input.ts'
 import { importFile, type ListName } from '../core/transfer.ts'
 import { validId } from '../core/binding.ts'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { dayOf } from '../core/deadline.ts'
 import { DEFAULT_LIST, PREFS_KEY, TODOS_KEY, type Todo } from '../core/types.ts'
 import type { Directory, ImportResult, Outcome } from '../protocol.ts'
@@ -174,8 +175,11 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
     const activity = parseActivity(await writes.read(ACTIVITY_KEY))
     return transfers.snapshot(reviewSnapshot(input, todos, activity, clock()))
   })))
-  orca.panels.handle('backup.prepare', () => attempt(() => queued(async () => transfers.download(fullBackup((await loadTodos()).todos, parsePrefs(await writes.read(PREFS_KEY)).lists,
-    { activity: parseActivity(await writes.read(ACTIVITY_KEY)), launches: parseLaunchJournal(await writes.read(LAUNCHES_KEY)) }, clock())))))
+  orca.panels.handle('backup.prepare', () => attempt(() => queued(async () => {
+    const { todos, preserved } = await loadTodos()
+    return transfers.download(fullBackup(todos, parsePrefs(await writes.read(PREFS_KEY)).lists,
+      { activity: parseActivity(await writes.read(ACTIVITY_KEY)), launches: parseLaunchJournal(await writes.read(LAUNCHES_KEY)) }, clock(), preserved))
+  })))
   orca.panels.handle('backup.read', input => attempt(async () => transfers.read(input?.id, input?.offset, DOWNLOAD_CHUNK_UNITS)))
   orca.panels.handle('import.begin', input => attempt(async () => transfers.upload(input?.length)))
   orca.panels.handle('import.append', input => attempt(async () => transfers.append(input?.id, input?.offset, input?.chunk)))
@@ -263,6 +267,12 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
       })
       importedLists = imported.lists
       if (importedLists.length) extra[PREFS_KEY] = { ...raw as object, lists: [...lists, ...importedLists] }
+      if (incoming?.preserved.length) {
+        // ponytail: 结构去重为 O(n²)；大量损坏记录时改用结构哈希索引。
+        const preserved = incoming.preserved.reduce<unknown[]>((records, record) =>
+          records.some(old => isDeepStrictEqual(old, record)) ? records : [...records, record], (await loadTodos()).preserved)
+        extra[TODOS_KEY] = [...todos, ...added, ...preserved]
+      }
       if (!added.length) return todos
       count = added.length
       const applied = applyTodoChanges(todos, added.map(todo => ({ kind: 'create' as const, todo })))

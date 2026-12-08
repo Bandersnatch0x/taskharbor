@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createWorker } from '../worker.ts'
-import { fullBackup } from '../core/backup.ts'
+import { backupHistory, fullBackup } from '../core/backup.ts'
 import { parseActivity } from '../core/activity.ts'
 import { patchBetween } from '../core/todo-changes.ts'
 import type { Todo } from '../core/types.ts'
@@ -123,6 +123,120 @@ for (const source of [
 
 const undecodable = [{ id: 17, text: '保留这条原始任务正文', done: false, createdAt: 1 }, null, { id: 'bad-text', text: 42 }]
 
+test('完整备份把无法解码的记录原样导出到独立 preserved 数组', async () => {
+  const { host, worker, writes } = await fixture([undecodable[0], safe, ...undecodable.slice(1)])
+  try {
+    const prepared = await worker.request('backup.prepare')
+    assert.ok(prepared.ok)
+    let source = ''
+    while (source.length < prepared.length) {
+      const part = await worker.request('backup.read', { id: prepared.id, offset: source.length })
+      assert.ok(part.ok)
+      source += part.chunk
+    }
+    assert.ok((await worker.request('transfer.release', { id: prepared.id })).ok)
+    const backup = JSON.parse(source)
+    assert.deepEqual(backup.todos, [safe])
+    assert.deepEqual(backup.preserved, undecodable)
+    assert.deepEqual(host.data().storage.todos, [undecodable[0], safe, ...undecodable.slice(1)])
+    assert.deepEqual(writes, [])
+    const restored = await fixture([])
+    try {
+      const result = await restored.worker.request('todo.import', { source })
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.deepEqual(await readTodos(restored.worker), [safe])
+      assert.deepEqual(restored.host.data().storage.todos, [safe, ...undecodable])
+    } finally { await restored.worker.deactivate() }
+  } finally { await worker.deactivate() }
+})
+
+for (const existing of [[], [{ id: 99, text: '目标存储中已有的原文' }, undecodable[0]]]) {
+  for (const chunked of [false, true]) test(`完整备份恢复原文并去重（已有 ${existing.length} 条，${chunked ? '分块' : '直接'}）`, async () => {
+    const { host, worker } = await fixture(existing)
+    const source = JSON.stringify({ format: 'taskharbor', version: 2, todos: [safe], lists, activity: [], launches: [],
+      preserved: [...undecodable, { text: '保留这条原始任务正文', createdAt: 1, done: false, id: 17 }] })
+    const expected = existing.length ? [existing[0], ...undecodable] : undecodable
+    try {
+      for (let round = 0; round < 2; round++) {
+        let input: { source: string } | { transferId: string } = { source }
+        if (chunked) {
+          const upload = await worker.request('import.begin', { length: source.length })
+          assert.ok(upload.ok)
+          for (let offset = 0; offset < source.length; offset += 37) {
+            assert.ok((await worker.request('import.append', { id: upload.id, offset, chunk: source.slice(offset, offset + 37) })).ok)
+          }
+          input = { transferId: upload.id }
+        }
+        const result = await worker.request('todo.import', input)
+        assert.ok(result.ok, JSON.stringify(result))
+        assert.equal(result.count, round === 0 ? 1 : 0)
+        assert.deepEqual(await readTodos(worker), [safe])
+        assert.deepEqual(host.data().storage.todos, [safe, ...expected])
+        if ('transferId' in input) assert.ok((await worker.request('transfer.release', { id: input.transferId })).ok)
+      }
+    } finally { await worker.deactivate() }
+  })
+}
+
+test('结构去重不依赖 Unicode 键的排序权重，也不合并不同字段名', async () => {
+  const original = { id: 17, 'é': 1, 'é': 2 }
+  const reordered = { 'é': 2, 'é': 1, id: 17 }
+  const distinct = { id: 17, 'é': 2, 'é': 1 }
+  const { host, worker } = await fixture([original])
+  try {
+    const source = JSON.stringify({ format: 'taskharbor', version: 2, todos: [], lists, activity: [], launches: [], preserved: [reordered, distinct] })
+    for (let round = 0; round < 2; round++) {
+      assert.ok((await worker.request('todo.import', { source })).ok)
+      assert.deepEqual(host.data().storage.todos, [original, distinct])
+    }
+  } finally { await worker.deactivate() }
+})
+
+test('只含 preserved 的备份也恢复原文，旧 v1/v2 无该字段仍可导入', async () => {
+  for (const version of [1, 2]) {
+    const { host, worker } = await fixture(undecodable)
+    try {
+      const source = JSON.stringify({ format: 'taskharbor', version, todos: [safe], lists, activity: [], launches: [] })
+      const result = await worker.request('todo.import', { source })
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.deepEqual(await readTodos(worker), [safe])
+      assert.deepEqual(host.data().storage.todos, [safe, ...undecodable])
+    } finally { await worker.deactivate() }
+  }
+  const { host, worker } = await fixture([])
+  try {
+    const source = JSON.stringify({ format: 'taskharbor', version: 2, todos: [], lists, activity: [], launches: [], preserved: undecodable })
+    assert.ok((await worker.request('todo.import', { source })).ok)
+    assert.deepEqual(await readTodos(worker), [])
+    assert.deepEqual(host.data().storage.todos, undecodable)
+  } finally { await worker.deactivate() }
+})
+
+test('preserved 不是数组或含可解码任务时拒绝，两个导入通道均零写入', async () => {
+  const { host, worker, writes } = await fixture([safe, ...undecodable])
+  const initial = structuredClone(host.data().storage)
+  try {
+    for (const preserved of [null, {}, 'raw', 42, [safe], [{ id: 'normalizable', text: '仍能解码', done: 'invalid' }], [...undecodable, safe]]) {
+      const source = JSON.stringify({ format: 'taskharbor', version: 2, todos: [], lists, activity: [], launches: [], preserved })
+      assert.throws(() => backupHistory(source), /Invalid backup preserved/)
+      for (const chunked of [false, true]) {
+        let input: { source: string } | { transferId: string } = { source }
+        if (chunked) {
+          const upload = await worker.request('import.begin', { length: source.length })
+          assert.ok(upload.ok)
+          assert.ok((await worker.request('import.append', { id: upload.id, offset: 0, chunk: source })).ok)
+          input = { transferId: upload.id }
+        }
+        const result = await worker.request('todo.import', input)
+        assert.ok(!result.ok && /Invalid backup preserved/.test(result.error), JSON.stringify(result))
+        assert.deepEqual(writes, [])
+        assert.deepEqual(host.data().storage, initial)
+        if ('transferId' in input) assert.ok((await worker.request('transfer.release', { id: input.transferId })).ok)
+      }
+    }
+  } finally { await worker.deactivate() }
+})
+
 for (const action of ['complete', 'edit', 'delete', 'import'] as const) {
   test(`${action} 保留无法解码的原始记录，业务仅操作正常任务`, async () => {
     const { host, worker } = await fixture([undecodable[0], safe, ...undecodable.slice(1)])
@@ -161,6 +275,35 @@ test('连续写入与 worker 重启不重复或丢失无法解码的记录', asy
     assert.ok((await restarted.worker.request('todo.complete', { id: safe.id, done: true })).ok)
     assert.deepEqual((restarted.host.data().storage.todos as unknown[]).slice(1), undecodable)
   } finally { await restarted.worker.deactivate() }
+})
+
+test('自动归档写入分片后，重启和完整备份仍保留损坏的大记录', async () => {
+  const at = 14 * 86_400_000 + 1
+  const broken = { id: 17, text: '损坏原文'.repeat(30_000) }
+  const completed = { ...safe, done: true, doneAt: 1 }
+  const host = mockHost({ storage: { todos: [completed, broken] as never } })
+  for (let activation = 0; activation < 2; activation++) {
+    const handle = createWorker(async () => ({ environments: [] }), {
+      timers: false, now: () => at,
+      inbox: { path: '/fixture/inbox', take: async () => undefined, ack: async () => undefined }
+    })
+    const worker = await mountWorker(handle, { host })
+    try {
+      await handle.look()
+      assert.deepEqual(await readTodos(worker), [{ ...completed, archivedAt: at }])
+      assert.ok(!Array.isArray(host.data().storage.todos))
+      const prepared = await worker.request('backup.prepare')
+      assert.ok(prepared.ok)
+      let source = ''
+      while (source.length < prepared.length) {
+        const part = await worker.request('backup.read', { id: prepared.id, offset: source.length })
+        assert.ok(part.ok)
+        source += part.chunk
+      }
+      assert.deepEqual(JSON.parse(source).preserved, [broken])
+      assert.ok((await worker.request('transfer.release', { id: prepared.id })).ok)
+    } finally { await worker.deactivate() }
+  }
 })
 
 test('completing a unique task does not invent activity for unchanged duplicate records', async () => {

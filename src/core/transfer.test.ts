@@ -49,7 +49,7 @@ test('both established backup identities retain task and history compatibility',
 
     assert.deepEqual(importFile(versionOne, [], [], 'default', () => 'unused', 8, today).todos, [record])
     assert.equal(backupHistory(versionOne), undefined)
-    assert.deepEqual(backupHistory(versionTwo), history)
+    assert.deepEqual(backupHistory(versionTwo), { ...history, preserved: [] })
     assert.throws(() => backupHistory(JSON.stringify({ format, version: 3 })), /Unsupported backup version/)
     assert.throws(() => backupHistory(JSON.stringify({ format, version: 2, todos: [], lists: [] })), /Incomplete version 2/)
   }
