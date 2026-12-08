@@ -3,7 +3,10 @@ import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { setImmediate } from 'node:timers/promises'
 import { mock } from 'node:test'
 import { startSkillMaintenance } from './skill-maintenance.ts'
-import type { SkillSync } from './skill.ts'
+import { syncSkill, type SkillSync } from './skill.ts'
+import { lstat, mkdir, mkdtemp, readFile, readlink, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => { throw new Error('Deferred not initialized') }
@@ -28,9 +31,67 @@ async function fixture(
   return { service, worker }
 }
 
+test('skill maintenance writes only after explicit opt-in and removes only receipt-owned files', async () => {
+  for (const initial of [undefined, false, 'true', 1, null, true]) {
+    const home = await mkdtemp(join(tmpdir(), 'taskharbor-optin-'))
+    const file = join(home, '.agents', 'skills', 'taskharbor', 'SKILL.md')
+    const bridge = join(home, '.claude', 'skills', 'taskharbor')
+    const host = mockHost({ settings: initial === undefined ? {} : { agentSkill: initial } })
+    await mkdir(join(home, '.claude', 'skills'), { recursive: true })
+    const { service, worker } = await fixture(host, (enabled, receipt) => syncSkill(home, 'fixture managed skill', enabled, receipt), true)
+    try {
+      await service.refresh()
+      if (initial === true) {
+        assert.equal(await readFile(file, 'utf8'), 'fixture managed skill')
+        assert.equal((await lstat(bridge)).isSymbolicLink(), true)
+        assert.equal(await readlink(bridge), join('..', '..', '.agents', 'skills', 'taskharbor'))
+        assert.equal(host.data().storage.skill, 'fixture managed skill')
+      } else {
+        await assert.rejects(lstat(join(home, '.agents')), /ENOENT/)
+        assert.deepEqual(await readdir(join(home, '.claude', 'skills')), [])
+        assert.equal(host.data().storage.skill, undefined)
+      }
+      await worker.command('taskharbor.summary')
+      await service.refresh()
+      await assert.rejects(lstat(file), /ENOENT/)
+      await assert.rejects(lstat(bridge), /ENOENT/)
+      assert.equal(host.data().storage.skill, undefined)
+      assert.deepEqual(worker.refusals, [])
+    } finally { await worker.deactivate(); await rm(home, { recursive: true, force: true }) }
+  }
+})
+
+test('opting out preserves a user-installed or user-modified same-name skill and bridge', async () => {
+  for (const modified of [false, true]) {
+    const home = await mkdtemp(join(tmpdir(), 'taskharbor-user-skill-'))
+    const file = join(home, '.agents', 'skills', 'taskharbor', 'SKILL.md')
+    const bridge = join(home, '.claude', 'skills', 'taskharbor')
+    await mkdir(join(home, '.claude', 'skills'), { recursive: true })
+    if (!modified) {
+      await mkdir(join(home, '.agents', 'skills', 'taskharbor'), { recursive: true })
+      await mkdir(bridge)
+      await writeFile(file, 'user skill')
+      await writeFile(join(bridge, 'SKILL.md'), 'user bridge')
+    }
+    const host = mockHost({ settings: { agentSkill: true } })
+    const { service, worker } = await fixture(host, (enabled, receipt) => syncSkill(home, 'fixture managed skill', enabled, receipt))
+    try {
+      await service.refresh()
+      if (modified) await writeFile(file, 'user skill')
+      await worker.command('taskharbor.summary')
+      await service.refresh()
+      assert.equal(await readFile(file, 'utf8'), 'user skill')
+      assert.equal(await readFile(join(bridge, 'SKILL.md'), 'utf8'), modified ? 'user skill' : 'user bridge')
+      assert.equal((await lstat(bridge)).isSymbolicLink(), modified)
+      assert.equal(host.data().storage.skill, undefined)
+      assert.deepEqual(worker.refusals, [])
+    } finally { await worker.deactivate(); await rm(home, { recursive: true, force: true }) }
+  }
+})
+
 test('skill refresh coalesces changes, serializes ownership and suppresses only adjacent notes', async () => {
   const first = deferred<SkillSync>()
-  const host = mockHost()
+  const host = mockHost({ settings: { agentSkill: true } })
   const calls: [boolean, string | null][] = []
   let notes = ['fixture warning']
   const { service, worker } = await fixture(host, async (enabled, receipt) => {

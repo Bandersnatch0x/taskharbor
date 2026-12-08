@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { cleanTags, parseTodos } from './todo-decoder.ts'
+import { cleanTags, parseTodos, parseTodosWithPreserved } from './todo-decoder.ts'
 import type { Todo } from './types.ts'
 
 test('non-array stored containers decode to no records', () => {
@@ -8,7 +8,7 @@ test('non-array stored containers decode to no records', () => {
   }
 })
 
-test('stored records need string identity and text; accepted records are copied without mutating input', () => {
+test('只读解码过滤必需字段损坏的记录；读改写必须原样保留，避免后续保存丢失正文', () => {
   const source = Object.freeze([
     null, false, 42, [], {}, { id: 42, text: 'Wrong identity type' }, { id: 'wrong-text', text: null },
     Object.freeze({ id: 'retained-record', text: 'Reconcile the ledger' }),
@@ -19,6 +19,10 @@ test('stored records need string identity and text; accepted records are copied 
     { id: 'retained-record', text: 'Reconcile the ledger', done: false, createdAt: 0 },
     { id: '', text: '', done: false, createdAt: 0 },
   ])
+  const decoded = parseTodosWithPreserved(source)
+  assert.deepEqual(decoded.todos, parseTodos(source))
+  assert.deepEqual(decoded.preserved, source.slice(0, 7))
+  decoded.preserved.forEach((value, index) => assert.equal(value, source[index]))
   assert.deepEqual(source, before)
 })
 
@@ -51,6 +55,7 @@ test('stored scalar fields normalize independently and invalid values are omitte
     const before = structuredClone(record)
     const decoded = parseTodos([record])
     assert.deepEqual(decoded, [{ ...base, ...normalized }])
+    assert.deepEqual(parseTodosWithPreserved([record]), { todos: decoded, preserved: [] })
     assert.ok(decoded[0] !== record)
     assert.deepEqual(record, before)
   }

@@ -70,12 +70,19 @@ function legacyMentions(source: string): string {
   return output.join('') + source.slice(copied)
 }
 
+export interface StoredTodos { todos: Todo[]; preserved: unknown[] }
+
 export function parseTodos(stored: unknown): Todo[] {
-  if (!Array.isArray(stored)) return []
-  return stored.flatMap(value => {
-    if (typeof value !== 'object' || value === null) return []
+  return parseTodosWithPreserved(stored).todos
+}
+
+export function parseTodosWithPreserved(stored: unknown): StoredTodos {
+  if (!Array.isArray(stored)) return { todos: [], preserved: [] }
+  const preserved: unknown[] = []
+  const todos = stored.flatMap(value => {
+    if (typeof value !== 'object' || value === null) { preserved.push(value); return [] }
     const source = value as Record<string, unknown>
-    if (typeof source.id !== 'string' || typeof source.text !== 'string') return []
+    if (typeof source.id !== 'string' || typeof source.text !== 'string') { preserved.push(value); return [] }
     const task: Todo = { id: source.id, text: legacyMentions(source.text), done: source.done === true, createdAt: typeof source.createdAt === 'number' ? source.createdAt : 0 }
     const agent = parseAgent(source.agent)
     const binding = parseBinding(source.binding)
@@ -101,6 +108,7 @@ export function parseTodos(stored: unknown): Todo[] {
     Object.assign(task, storedDeadline(source.deadlineAt, source.due, source.remindBeforeMinutes))
     return [task]
   })
+  return { todos, preserved }
 }
 
 export function parseAgentIdentity(raw: Record<string, unknown>): AgentIdentity | undefined {

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "taskharbor",
   "name": "TaskHarbor",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "A local workspace task ledger: deadlines, reminders, verified new Agent conversations, human review, activity history and recoverable backups.",
   "license": "MIT",
   "author": {
@@ -84,9 +84,9 @@
       {
         "key": "agentSkill",
         "title": "Let agents add to-dos",
-        "description": "Keeps a taskharbor skill in ~/.agents/skills, linked into ~/.claude/skills, that tells coding agents how to add a to-do. Turning it off removes the skill. A skill of that name you installed or changed yourself is left alone.",
+        "description": "Opt-in (off by default). When enabled, writes ~/.agents/skills/taskharbor/SKILL.md and links ~/.claude/skills/taskharbor to it so coding agents can add to-dos. Turn this off before uninstalling: Orca uninstall does not remove files outside plugin storage. Skills you installed or changed yourself are not overwritten or deleted.",
         "type": "boolean",
-        "default": true
+        "default": false
       },
       {
         "key": "archiveAfterDays",

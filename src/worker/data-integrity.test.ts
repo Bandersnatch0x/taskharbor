@@ -2,6 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createWorker } from '../worker.ts'
 import { fullBackup } from '../core/backup.ts'
 import { parseActivity } from '../core/activity.ts'
+import { patchBetween } from '../core/todo-changes.ts'
 import type { Todo } from '../core/types.ts'
 import { readTodos } from './snapshot-fixture.ts'
 
@@ -10,7 +11,7 @@ const second: Todo = { id: 'dup', text: 'B\nSecond body', done: true, doneAt: 10
 const safe: Todo = { id: 'safe', text: 'C\nIndependent body', done: false, createdAt: 3 }
 const lists = [{ id: 'default', title: 'Inbox' }]
 
-async function fixture(todos: Todo[]) {
+async function fixture(todos: unknown[]) {
   const host = mockHost({ storage: { todos: todos as never, prefs: { lists, list: 'default' },
     activity: [{ id: 'prior', todoId: 'safe', at: 5, kind: 'created', actor: 'user', title: 'C', list: 'default' }], launches: [] } })
   const writes: string[] = []
@@ -118,6 +119,48 @@ for (const source of [
     if (transferId) assert.ok((await worker.request('transfer.release', { id: transferId })).ok)
     await worker.deactivate()
   }
+})
+
+const undecodable = [{ id: 17, text: '保留这条原始任务正文', done: false, createdAt: 1 }, null, { id: 'bad-text', text: 42 }]
+
+for (const action of ['complete', 'edit', 'delete', 'import'] as const) {
+  test(`${action} 保留无法解码的原始记录，业务仅操作正常任务`, async () => {
+    const { host, worker } = await fixture([undecodable[0], safe, ...undecodable.slice(1)])
+    try {
+      const result = action === 'complete' ? await worker.request('todo.complete', { id: safe.id, done: true })
+        : action === 'edit' ? await worker.request('todo.change', { changes: [patchBetween(safe, { ...safe, text: '已编辑的正常任务' })!] })
+        : action === 'delete' ? await worker.request('todo.change', { changes: [{ kind: 'delete', id: safe.id, expected: safe }] })
+        : await worker.request('todo.import', { source: '- [ ] 新导入的正常任务' })
+      assert.ok(result.ok, JSON.stringify(result))
+      const todos = await readTodos(worker)
+      if (action === 'complete') assert.equal(todos[0].done, true)
+      if (action === 'edit') assert.equal(todos[0].text, '已编辑的正常任务')
+      if (action === 'delete') assert.deepEqual(todos, [])
+      if (action === 'import') assert.equal(todos.length, 2)
+      assert.deepEqual((host.data().storage.todos as unknown[]).slice(todos.length), undecodable)
+      assert.ok(worker.logs.some(line => line.includes('保留了 3 条无法解码的记录')))
+    } finally { await worker.deactivate() }
+  })
+}
+
+test('连续写入与 worker 重启不重复或丢失无法解码的记录', async () => {
+  const { host, worker } = await fixture([...undecodable, safe])
+  let stored: unknown[] = []
+  try {
+    for (const done of [true, false, true, false]) {
+      assert.ok((await worker.request('todo.complete', { id: safe.id, done })).ok)
+      const todos = await readTodos(worker)
+      stored = host.data().storage.todos as unknown[]
+      assert.equal(stored.length, 1 + undecodable.length)
+      assert.deepEqual(stored.slice(todos.length), undecodable)
+      assert.equal(todos[0].done, done)
+    }
+  } finally { await worker.deactivate() }
+  const restarted = await fixture(stored)
+  try {
+    assert.ok((await restarted.worker.request('todo.complete', { id: safe.id, done: true })).ok)
+    assert.deepEqual((restarted.host.data().storage.todos as unknown[]).slice(1), undecodable)
+  } finally { await restarted.worker.deactivate() }
 })
 
 test('completing a unique task does not invent activity for unchanged duplicate records', async () => {

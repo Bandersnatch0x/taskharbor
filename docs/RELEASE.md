@@ -1,6 +1,6 @@
 # 发布流程
 
-当前发布候选为 TaskHarbor v0.0.2。来源与许可核对、完整工程门禁、功能闭环评审、独立功能与界面审查、真实宿主验收和发行方确认均须绑定准确候选。全部通过且取得授权后，才可推送或发布。
+当前发布候选为 TaskHarbor v0.0.3。来源与许可核对、完整工程门禁、功能闭环评审、独立功能与界面审查、真实宿主验收和发行方确认均须绑定准确候选。全部通过且取得授权后，才可推送或发布。
 
 ## 候选包
 
@@ -28,9 +28,9 @@ python -B scripts/package-release.py
 
 ## 宿主、身份和发布
 
-按[宿主验收](HOST-ACCEPTANCE.md)安装准确候选，并保留可核验的实际交互证据。核对插件清单、`package.json`、lockfile 及对应提交与 `v0.0.2` 标签一致。
+按[宿主验收](HOST-ACCEPTANCE.md)安装准确候选，并保留可核验的实际交互证据。核对插件清单、`package.json`、lockfile 及对应提交与 `v0.0.3` 标签一致。
 
-确认发行方后，核对 `origin` 为 `Bandersnatch0x/taskharbor`。发布门槛通过且获授权后，确认候选提交可沿远端历史快进，再推送候选提交与 `v0.0.2` 标签。
+确认发行方后，核对 `origin` 为 `Bandersnatch0x/taskharbor`。发布门槛通过且获授权后，确认候选提交可沿远端历史快进，再推送候选提交与 `v0.0.3` 标签。
 
 运行 `orca plugin release-entry . --json` 记录版本、提交和内容 hash；创建 GitHub Release 时附运行包、源码包与 `SHA256SUMS.txt`。设置 `orca-plugin` topic，不手工编辑社区生成的 catalog。仓库创建后可在设置中添加真实产品截图作为 social preview，遵循 [GitHub 的配置说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview)。不展示未测量的下载量、评分或兼容性指标。最后分别核对远端标签、Release、[TaskHarbor 索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)和[社区状态记录](https://github.com/stablyai/orca-community-plugins/blob/main/status.json)。topic 已设置不代表索引已完成。
 

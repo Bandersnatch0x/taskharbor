@@ -1136,7 +1136,7 @@ test('a failed skill stop still drains observation and disposes the ledger befor
     const blocked = new Promise<void>(resolve => { release = resolve })
     const querying = new Promise<void>(resolve => { entered = resolve })
     let ledgerDisposed = false
-    const host = mockHost({ storage: { todos: [completionTodo] } })
+    const host = mockHost({ storage: { todos: [completionTodo] }, settings: { agentSkill: true } })
     const handle = createWorker(completionCli(async () => {
       if (held) { entered(); await blocked }
       return { state: 'working', stateStartedAt: 20 }

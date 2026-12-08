@@ -4,7 +4,7 @@
 <p align="center"><strong>把任务放回正确的工作区，把 Agent 结果交给人验收。</strong></p>
 <p align="center">Orca 本地任务插件 · 中文 / English · MIT</p>
 <p align="center">
-  <img alt="TaskHarbor v0.0.2 preview" src="https://img.shields.io/badge/version-v0.0.2--preview-365f50?style=flat-square" />
+  <img alt="TaskHarbor v0.0.3 preview" src="https://img.shields.io/badge/version-v0.0.3--preview-365f50?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-365f50?style=flat-square" /></a>
   <a href="docs/README.md"><img alt="Documentation" src="https://img.shields.io/badge/docs-guide-365f50?style=flat-square" /></a>
 </p>
@@ -13,7 +13,7 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ![TaskHarbor 任务与人工验收](assets/taskharbor-panel.png)
 
-> **0.0.2 候选版本。** 发布、插件索引和真实 Orca 验收待完成。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
+> **0.0.3 候选版本。** 发布、插件索引和真实 Orca 验收待完成。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
 
 ## 功能
 
@@ -41,10 +41,10 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 插件清单声明 **Orca ≥ 1.4.248**；候选版本尚未完成真实 Orca 验收。发布后可从插件仓库安装：
 
 ```powershell
-orca plugin install Bandersnatch0x/taskharbor@v0.0.2
+orca plugin install Bandersnatch0x/taskharbor@v0.0.3
 ```
 
-Orca 会显示所需权限。确认来源和权限后按宿主提示批准。首次自动索引可能延迟，可查看[插件索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)。发布后也可下载并解压 [v0.0.2 发行附件](https://github.com/Bandersnatch0x/taskharbor/releases/tag/v0.0.2)，再运行以下命令。
+Orca 会显示所需权限。确认来源和权限后按宿主提示批准。首次自动索引可能延迟，可查看[插件索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)。发布后也可下载并解压 [v0.0.3 发行附件](https://github.com/Bandersnatch0x/taskharbor/releases/tag/v0.0.3)，再运行以下命令。
 
 ```powershell
 orca plugin check ./taskharbor-plugin
@@ -59,7 +59,9 @@ orca plugin install ./taskharbor-plugin
 
 - 完整 JSON v2 包含任务、列表、活动和启动历史，支持旧 v1/v2；设置、草稿和通知投递状态不在备份内。
 - 写入失败恢复、分块备份、条件撤销和导入去重；未知启动结果不会自动重复启动。导入历史不能恢复执行。
-- Agent inbox 为 `~/.taskharbor/inbox.md`。插件仅维护自己创建且未被用户修改的 skill；成功保存后才确认消费。
+- Agent inbox 为 `~/.taskharbor/inbox.md`，成功保存后才确认消费。
+- Agent skill 为 opt-in，**默认关闭**。只有在插件设置中开启 **Let agents add to-dos**（`agentSkill`）后，才会写入 `~/.agents/skills/taskharbor/SKILL.md`；若 `~/.claude/skills` 已存在，还会在 `~/.claude/skills/taskharbor` 建立指向该 skill 目录的目录符号链接（Windows 也使用符号链接，不使用 junction）。
+- 关闭该设置会移除插件自己创建且内容仍匹配所有权回执的 skill 与链接。用户自行安装或修改过的同名 skill 不会被覆盖或删除。卸载 Orca 插件不会自动删除插件存储之外的文件，**卸载前应先关闭该设置**。
 - 使用本机存储、设置、工作区读取/定位、Agent 读取/新建和通知权限。CLI 以当前用户身份运行；远端环境需要已有配对。
 - 不提供云同步、工时统计、ICS 或自动发送日报。
 

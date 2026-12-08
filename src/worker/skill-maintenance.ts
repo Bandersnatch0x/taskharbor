@@ -37,7 +37,7 @@ export function startSkillMaintenance(
   async function reconcile(): Promise<void> {
     await commit()
     if (closed) return
-    const enabled = await orca.settings.get('agentSkill') !== false
+    const enabled = (await orca.settings.get('agentSkill')) === true
     if (closed) return
     const receipt = await orca.storage.get(RECEIPT_KEY)
     if (closed) return

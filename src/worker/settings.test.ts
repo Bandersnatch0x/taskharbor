@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import type { Todo } from '../core/types.ts'
 import { DEFAULT_SETTINGS, parseSettings, promptOf, type Settings } from './settings.ts'
 
-const defaults: Settings = { promptPrefix: '', autoComplete: false, archiveAfterDays: 14, dueReminders: true, agentSkill: true }
+const defaults: Settings = { promptPrefix: '', autoComplete: false, archiveAfterDays: 14, dueReminders: true, agentSkill: false }
 
 test('settings start with stable defaults', () => {
   assert.deepEqual(DEFAULT_SETTINGS, defaults)
@@ -25,8 +25,8 @@ test('dueReminders defaults on and changes only for a boolean', () => {
   }
 })
 
-test('agentSkill defaults on and changes only for a boolean', () => {
-  for (const [value, expected] of [[false, false], [true, true], ['false', true], [undefined, true]] as const) {
+test('agentSkill defaults off and requires an explicit boolean true', () => {
+  for (const [value, expected] of [[false, false], [true, true], ['false', false], ['true', false], [1, false], [null, false], [undefined, false]] as const) {
     const source = Object.freeze({ agentSkill: value })
     assert.deepEqual(parseSettings(source), { ...defaults, agentSkill: expected })
     assert.deepEqual(source, { agentSkill: value })

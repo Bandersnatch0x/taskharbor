@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoComplete: false,
   archiveAfterDays: 14,
   dueReminders: true,
-  agentSkill: true
+  agentSkill: false
 }
 
 export function parseSettings(stored: Record<string, unknown>): Settings {

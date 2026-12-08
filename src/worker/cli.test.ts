@@ -162,7 +162,7 @@ test('CLI discovery uses the host resources directory and otherwise leaves resol
   const root = await mkdtemp(join(tmpdir(), 'taskharbor-cli-layout-'))
   const resources = join(root, 'resources')
   const runtime = { resources, executable: join(root, 'ordinary', 'Orca'), cwd: root }
-  assert.equal(orcaCliPath(runtime), 'orca')
+  assert.equal(orcaCliPath(runtime), process.platform === 'linux' ? 'orca-ide' : 'orca')
   await mkdir(join(resources, 'bin'), { recursive: true })
   const resourceName = process.platform === 'win32' ? 'orca.exe' : process.platform === 'linux' ? 'orca-ide' : 'orca'
   const resourceCli = join(resources, 'bin', resourceName)
@@ -178,7 +178,7 @@ test('CLI discovery uses the host resources directory and otherwise leaves resol
   assert.equal(orcaCliPath({ ...runtime, command: relative(root, resourceCli) }), resourceCli)
   assert.throws(() => orcaCliPath({ ...runtime, command: relative(root, resources) }), /does not name/)
   assert.throws(() => orcaCliPath({ ...runtime, command: 'missing-explicit-fixture' }), /does not name/)
-  assert.equal(orcaCliPath({ cwd: root }), 'orca')
+  assert.equal(orcaCliPath({ cwd: root }), process.platform === 'linux' ? 'orca-ide' : 'orca')
 })
 
 test('macOS discovery reaches an enclosing app from a nested helper bundle', async () => {
@@ -202,7 +202,9 @@ test('bundled CLI discovery uses the launcher name registered by each Orca platf
   assert.equal(orcaCliPath({ resources, cwd: root, platform: 'darwin' }), join(bin, 'orca'))
   assert.equal(orcaCliPath({ resources, cwd: root, platform: 'win32' }), join(bin, 'orca.exe'))
   assert.equal(orcaCliPath({ resources, cwd: root, platform: 'linux' }), join(bin, 'orca-ide'))
-  assert.equal(orcaCliPath({ cwd: root, platform: 'linux' }), 'orca-ide')
+  for (const platform of ['darwin', 'win32', 'linux'] as const) {
+    assert.equal(orcaCliPath({ cwd: root, platform }), platform === 'linux' ? 'orca-ide' : 'orca')
+  }
 })
 
 test('nested macOS helpers prefer the outer application CLI when both bundles contain one', async () => {
