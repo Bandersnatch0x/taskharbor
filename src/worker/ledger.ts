@@ -15,12 +15,20 @@ import { hostDirectory } from './directory.ts'
 import { checklistImport } from '../core/transfer.ts'
 import type { InboxFile } from './files.ts'
 import { mergePrefs, parsePrefs, type TodoList } from '../core/prefs.ts'
-import { ACTIVITY_KEY, activitiesBetween, activityPage, parseActivity, type ActivityActor } from '../core/activity.ts'
+import { ACTIVITY_KEY, activitiesBetween, activityPage, parseActivity, type Activity, type ActivityActor } from '../core/activity.ts'
 import { reviewSnapshot } from '../core/review.ts'
 import { durableWrites } from './writes.ts'
 import { backupHistory, DOWNLOAD_CHUNK_UNITS, fullBackup, MAX_TRANSFER_BYTES, mergeHistory } from '../core/backup.ts'
 import { transferBuffers } from './transfers.ts'
 import { LAUNCHES_KEY, parseLaunchJournal, type StoredLaunch } from '../core/launch-journal.ts'
+
+interface TodoExtras {
+  prefs?: object
+  activity?: Activity[]
+  launches?: StoredLaunch[]
+  inboxReceipt?: string[]
+  preserved?: unknown[]
+}
 
 function messageOf(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 async function attempt<T extends object>(run: () => Promise<T>): Promise<Outcome<T>> {
@@ -47,22 +55,46 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
     queue = task.catch(() => undefined)
     return task
   }
-  async function commitTodos(before: StoredTodos, after: readonly Todo[], extra: Record<string, unknown>, actor: ActivityActor): Promise<void> {
+  async function commitTodos(before: StoredTodos, after: readonly Todo[], extra: TodoExtras, actor: ActivityActor): Promise<void> {
     const activities = activitiesBetween(before.todos, after, actor, clock(), randomUUID)
-    const history = parseActivity(extra[ACTIVITY_KEY] ?? await writes.read(ACTIVITY_KEY))
-    await writes.write({ [TODOS_KEY]: [...after, ...before.preserved], ...extra, ...(activities.length ? { [ACTIVITY_KEY]: [...history, ...activities] } : {}) } as never)
+    const history = parseActivity(extra.activity ?? await writes.read(ACTIVITY_KEY))
+    // ponytail: 结构去重为 O(n²)；大量损坏记录时改用结构哈希索引。
+    const preserved = (extra.preserved ?? []).reduce<unknown[]>((records, record) =>
+      records.some(old => isDeepStrictEqual(old, record)) ? records : [...records, record], before.preserved)
+    await writes.write({
+      [TODOS_KEY]: [...after, ...preserved],
+      ...(extra.prefs ? { [PREFS_KEY]: extra.prefs } : {}),
+      ...(extra.launches ? { [LAUNCHES_KEY]: extra.launches } : {}),
+      ...(extra.inboxReceipt ? { 'inbox-receipt': extra.inboxReceipt } : {}),
+      ...(activities.length || extra.activity ? { [ACTIVITY_KEY]: [...history, ...activities] } : {})
+    } as never)
   }
-  function changeTodos(change: (todos: Todo[], extra: Record<string, unknown>) => readonly Todo[] | Promise<readonly Todo[]>, committed?: () => void, actor: ActivityActor = 'user'): Promise<void> {
+  function changeTodos(change: (todos: Todo[], extra: TodoExtras) => readonly Todo[] | Promise<readonly Todo[]>, committed?: () => void, actor: ActivityActor = 'user'): Promise<void> {
     return queued(async () => {
       const before = await loadTodos()
-      const extra: Record<string, unknown> = {}
+      const extra: TodoExtras = {}
       const after = await change(before.todos, extra)
       assertUniqueTodoWrites(before.todos, after)
-      const known = new Set(parsePrefs(extra[PREFS_KEY] ?? await writes.read(PREFS_KEY)).lists.map(list => list.id))
+      const known = new Set(parsePrefs(extra.prefs ?? await writes.read(PREFS_KEY)).lists.map(list => list.id))
       const previous = new Map(before.todos.map(todo => [todo.id, listOf(todo)]))
       if (after.some(todo => !known.has(listOf(todo)) && previous.get(todo.id) !== listOf(todo))) throw new Error('That list was deleted. Choose another list.')
       if (after !== before.todos || Object.keys(extra).length) await commitTodos(before, after, extra, actor)
       committed?.()
+    })
+  }
+
+  // Launch commands cross this seam once; serialization and journal writes stay here.
+  function launches<T>(run: (todos: Todo[], entries: StoredLaunch[]) => Promise<{ value: T; entry?: StoredLaunch }>): Promise<T> {
+    return queued(async () => {
+      const result = await run((await loadTodos()).todos, parseLaunchJournal(await writes.read(LAUNCHES_KEY)))
+      if (result.entry) {
+        const entries = parseLaunchJournal(await writes.read(LAUNCHES_KEY))
+        const index = entries.findIndex(entry => entry.preview.id === result.entry!.preview.id)
+        if (index < 0) entries.push(result.entry)
+        else entries[index] = result.entry
+        await writes.write({ [LAUNCHES_KEY]: entries as never })
+      }
+      return result.value
     })
   }
 
@@ -157,7 +189,7 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
       }
       const lists = prefs.lists.filter(row => row.id !== id)
       const next = { ...raw as object, lists, list: prefs.list === id ? lists[0].id : prefs.list }
-      await commitTodos(before, applied.todos, { [PREFS_KEY]: next }, 'user')
+      await commitTodos(before, applied.todos, { prefs: next }, 'user')
       return { count: changes.length, undo: issueUndo(applied.undo, removed)! }
     })
   }))
@@ -169,6 +201,7 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
   })))
   orca.panels.handle('todo.snapshot', () => queued(async () => transfers.snapshot((await loadTodos()).todos)))
   orca.panels.handle('prefs.snapshot', () => queued(async () => transfers.snapshot(parsePrefs(await writes.read(PREFS_KEY)))))
+  orca.panels.handle('launch.list', () => attempt(() => launches(async (_todos, entries) => ({ value: transfers.snapshot(entries.map(entry => entry.result)) }))))
   orca.panels.handle('activity.list', input => attempt(() => queued(async () => transfers.snapshot(activityPage(parseActivity(await writes.read(ACTIVITY_KEY)), input)))))
   orca.panels.handle('review.snapshot', input => attempt(() => queued(async () => {
     const { todos } = await loadTodos()
@@ -226,7 +259,7 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
         if (!existing) prefs.lists.push(receipt.list)
       }
       const applied = applyTodoUndo(todos, receipt.data)
-      if (receipt.list) extra[PREFS_KEY] = { ...raw as object, lists: prefs.lists }
+      if (receipt.list) extra.prefs = { ...raw as object, lists: prefs.lists }
       restored = applied.restored
       return applied.todos
     }, () => { undoReceipts.delete(token) }, 'undo')
@@ -256,8 +289,8 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
         const merged = mergeHistory(current, incoming)
         activityCount = merged.activity.length - current.activity.length
         launchCount = merged.launches.length - current.launches.length
-        extra[ACTIVITY_KEY] = merged.activity
-        extra[LAUNCHES_KEY] = merged.launches
+        extra.activity = merged.activity
+        extra.launches = merged.launches
       }
       const have = new Set(todos.map(todo => todo.id))
       const added = imported.todos.filter(todo => {
@@ -266,13 +299,8 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
         return true
       })
       importedLists = imported.lists
-      if (importedLists.length) extra[PREFS_KEY] = { ...raw as object, lists: [...lists, ...importedLists] }
-      if (incoming?.preserved.length) {
-        // ponytail: 结构去重为 O(n²)；大量损坏记录时改用结构哈希索引。
-        const preserved = incoming.preserved.reduce<unknown[]>((records, record) =>
-          records.some(old => isDeepStrictEqual(old, record)) ? records : [...records, record], (await loadTodos()).preserved)
-        extra[TODOS_KEY] = [...todos, ...added, ...preserved]
-      }
+      if (importedLists.length) extra.prefs = { ...raw as object, lists: [...lists, ...importedLists] }
+      if (incoming?.preserved.length) extra.preserved = incoming.preserved
       if (!added.length) return todos
       count = added.length
       const applied = applyTodoChanges(todos, added.map(todo => ({ kind: 'create' as const, todo })))
@@ -311,7 +339,7 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
         const { list } = parsePrefs(await writes.read(PREFS_KEY))
         const now = clock()
         const added = checklistImport(batch.text, list, newId, now, dayOf(now), 'agent')
-        await commitTodos(before, [...before.todos, ...added], { 'inbox-receipt': [batch.id] }, 'agent')
+        await commitTodos(before, [...before.todos, ...added], { inboxReceipt: [batch.id] }, 'agent')
       }
       await inbox.ack(batch.id)
     })
@@ -322,24 +350,12 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
     update: (change: (todos: Todo[]) => readonly Todo[], actor: ActivityActor) => changeTodos(change, undefined, actor),
     refreshDirectory,
     takeInbox,
-    snapshot: transfers.snapshot,
     async stop() {
       stopped = true
       try { removalWatch.dispose() }
       finally { await queue }
     },
-    // Launch commands cross this seam once; serialization and journal writes stay here.
-    launches: <T>(run: (todos: Todo[], entries: StoredLaunch[]) => Promise<{ value: T; entry?: StoredLaunch }>): Promise<T> => queued(async () => {
-      const result = await run((await loadTodos()).todos, parseLaunchJournal(await writes.read(LAUNCHES_KEY)))
-      if (result.entry) {
-        const entries = parseLaunchJournal(await writes.read(LAUNCHES_KEY))
-        const index = entries.findIndex(entry => entry.preview.id === result.entry!.preview.id)
-        if (index < 0) entries.push(result.entry)
-        else entries[index] = result.entry
-        await writes.write({ [LAUNCHES_KEY]: entries as never })
-      }
-      return result.value
-    }),
+    launches,
     recordLaunch: (entry: StoredLaunch) => queued(async () => {
       const entries = parseLaunchJournal(await writes.read(LAUNCHES_KEY))
       const index = entries.findIndex(existing => existing.preview.id === entry.preview.id)

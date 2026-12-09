@@ -1,7 +1,19 @@
 import { lstat, mkdir, readFile, readlink, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SKILL_NAME } from '../core/skill.ts'
-import { reconcile, type LinkFact, type Ownership } from './skill-policy.ts'
+
+type Ownership = { kind: 'absent' } | { kind: 'managed'; text: string } | { kind: 'external'; text: string }
+type LinkFact = { kind: 'missing' } | { kind: 'owned' } | { kind: 'preserve' } | { kind: 'blocked'; error: unknown }
+type SkillPlan =
+  | { kind: 'leave'; warning: boolean }
+  | { kind: 'remove'; link: LinkFact }
+  | { kind: 'publish'; replace: boolean; link: LinkFact }
+
+function reconcile(ownership: Ownership, link: LinkFact, enabled: boolean, text: string): SkillPlan {
+  if (ownership.kind === 'external') return { kind: 'leave', warning: enabled && ownership.text !== text }
+  if (!enabled) return ownership.kind === 'absent' ? { kind: 'leave', warning: false } : { kind: 'remove', link }
+  return { kind: 'publish', replace: ownership.kind === 'absent' || ownership.text !== text, link }
+}
 
 export interface SkillSync { written: string | null; notes: string[] }
 const linkTarget = join('..', '..', '.agents', 'skills', SKILL_NAME)

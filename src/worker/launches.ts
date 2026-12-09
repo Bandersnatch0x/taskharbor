@@ -150,7 +150,6 @@ export function registerLaunches(orca: OrcaWorkerApi, dependencies: Dependencies
     catch (error) { return { ok: false as const, error: error instanceof Error ? error.message : String(error) } }
   }
   orca.panels.handle('launch.prepare', input => attempt(async () => ({ preview: await prepare(input) })))
-  orca.panels.handle('launch.list', () => attempt(() => ledger.launches(async (_todos, entries) => ({ value: ledger.snapshot(entries.map(entry => entry.result)) }))))
   const request = (input: { id: string }, run: (id: string) => Promise<LaunchResult>) => attempt(async () => {
     if (!input || Object.keys(input).length !== 1 || !validId(input.id)) throw new Error('Invalid launch confirmation.')
     let running = inFlight.get(input.id)

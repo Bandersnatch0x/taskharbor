@@ -97,7 +97,7 @@ class ReleaseAssetSelectionTests(unittest.TestCase):
 
     def test_source_selection_keeps_license_and_normal_docs(self):
         source, _ = package_release.selected()
-        expected = {'LICENSE', 'panel/build/LICENSES.txt', 'panel/fonts/OFL.txt',
+        expected = {'LICENSE', 'GLOSSARY.md', 'panel/build/LICENSES.txt', 'panel/fonts/OFL.txt',
                     'docs/ORCA-UI-SOURCE.md', 'docs/THIRD-PARTY-NOTICES.md',
                     'docs/SOURCE-LICENSE-AUDIT.md', 'docs/README.md',
                     'docs/DELIVERY-AUDIT.md', 'docs/SCREENSHOT-RECEIPT.json'}

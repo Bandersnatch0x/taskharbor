@@ -33,6 +33,43 @@ function commandFixture(answer: () => unknown | Promise<unknown> = () => chat) {
   return { cli, calls, launches: () => calls.filter(args => args[0] === 'agent' && args[1] === 'launch') }
 }
 
+for (const large of [false, true]) test(`launch.list returns ${large ? 'chunked' : 'inline'} results without exposing launch previews`, async () => {
+  const host = fixture()
+  const commands = commandFixture()
+  const worker = await mountWorker(createWorker(commands.cli, quiet), { host })
+  const oldTarget = { binding, path: workspace.path, environment: 'local', worktree: binding.workspaceId }
+  const entry: StoredLaunch = { preview: { id: 'historical', todoId: 'old-task', agent: 'codex', text: 'Old task', prompt: 'Private launch prompt', target: oldTarget },
+    before: { text: 'Old task' }, result: { id: 'historical', todoId: 'old-task', target: oldTarget, state: 'unknown', message: large ? '启动结果😀'.repeat(40_000) : 'Unresolved result' } }
+  try {
+    assert.deepEqual(await worker.request('launch.list'), { ok: true, value: [] })
+    const source = fullBackup([], [], { activity: [], launches: [entry] }, 10)
+    const upload = await worker.request('import.begin', { length: source.length })
+    assert.ok(upload.ok)
+    for (let offset = 0; offset < source.length; offset += TRANSFER_CHUNK_UNITS) assert.ok((await worker.request('import.append', { id: upload.id, offset, chunk: source.slice(offset, offset + TRANSFER_CHUNK_UNITS) })).ok)
+    assert.ok((await worker.request('todo.import', { transferId: upload.id })).ok)
+    assert.ok((await worker.request('transfer.release', { id: upload.id })).ok)
+    const listed = await worker.request('launch.list')
+    assert.ok(listed.ok)
+    assert.equal('transfer' in listed, large)
+    assert.deepEqual(await snapshotValue(worker, listed), [{ ...entry.result, canRecover: false }])
+    if ('transfer' in listed) assert.equal((await worker.request('backup.read', { id: listed.transfer.id, offset: 0 })).ok, false)
+    assert.equal(commands.calls.length, 0)
+  } finally { await worker.deactivate() }
+})
+
+test('launch.list preserves the to-do read error before inspecting a malformed launch journal', async () => {
+  const brokenTodos = { format: 'taskharbor.collection', revision: '11111111-2222-4333-8444-555555555555', chunks: 1, units: 1 }
+  const host = mockHost({ storage: { todos: brokenTodos, launches: [{ invalid: true }] } })
+  const commands = commandFixture()
+  const worker = await mountWorker(createWorker(commands.cli, quiet), { host })
+  try {
+    assert.deepEqual(await worker.request('launch.list'), { ok: false, error: 'Collection todos has a missing or invalid chunk. No empty replacement was created.' })
+    assert.deepEqual(host.data().storage.todos, brokenTodos)
+    assert.deepEqual(host.data().storage.launches, [{ invalid: true }])
+    assert.equal(commands.calls.length, 0)
+  } finally { await worker.deactivate() }
+})
+
 test('new launches append to a sharded journal without dropping unknown history or duplicating execution', async () => {
   const host = fixture()
   const commands = commandFixture()

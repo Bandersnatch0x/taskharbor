@@ -114,6 +114,23 @@ test('ownership, enablement and bridge facts determine only permitted filesystem
   }
 })
 
+test('an unchanged managed document needs no replacement while retaining its receipt', async () => {
+  const home = await newHome()
+  try {
+    const installed = await syncSkill(home, 'managed-content', true, null)
+    const realRename = fs.rename
+    const rename = mock.method(fs, 'rename', async (...args: Parameters<typeof realRename>) => {
+      if (args[1] === skillFile(home)) throw new Error('unchanged document must not be replaced')
+      return realRename(...args)
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.deepEqual(await syncSkill(home, 'managed-content', true, installed.written), { written: 'managed-content', notes: [] })
+      assert.equal(await readFile(skillFile(home), 'utf8'), 'managed-content')
+    } finally { rename.mock.restore(); syncBuiltinESMExports() }
+  } finally { await rm(home, { recursive: true, force: true }) }
+})
+
 test('a blocked bridge preserves the receipt for the filesystem phase that actually completed', async () => {
   const home = await newHome()
   try {

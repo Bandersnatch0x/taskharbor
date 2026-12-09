@@ -10,7 +10,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = {'.md', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.json', '.css', '.html', '.py', '.txt', '.svg'}
-ROOT_FILES = ['README.md', 'PRODUCT.md', 'LICENSE', 'orca-plugin.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', '.gitignore', '.gitattributes']
+ROOT_FILES = ['README.md', 'PRODUCT.md', 'GLOSSARY.md', 'LICENSE', 'orca-plugin.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', '.gitignore', '.gitattributes']
 PUBLIC_DOCS = {
     'ARCHITECTURE.md', 'DELIVERY-AUDIT.md', 'DESIGN.md', 'DOMAIN.md',
     'HOST-ACCEPTANCE.md', 'ORCA-UI-SOURCE.md', 'PRODUCT-PLAN.md', 'README.md',
