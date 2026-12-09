@@ -118,7 +118,11 @@ MOCK = """(() => {
       if(k==='backup.prepare') {
         const {fullBackup}=await import('/src/core/backup.ts');
         const {parsePrefs}=await import('/src/core/prefs.ts');
-        try { return {ok:true,...fixture.transfers.download(fullBackup(await orca.storage.get('todos') || [],parsePrefs(await orca.storage.get('prefs')).lists,{activity:await orca.storage.get('activity') || [],launches:await orca.storage.get('launches') || []},Date.now()))}; }
+        const {parseTodosWithPreserved}=await import('/src/core/todo-decoder.ts');
+        try {
+          const {todos,preserved}=parseTodosWithPreserved(await orca.storage.get('todos'));
+          return {ok:true,...fixture.transfers.download(fullBackup(todos,parsePrefs(await orca.storage.get('prefs')).lists,{activity:await orca.storage.get('activity') || [],launches:await orca.storage.get('launches') || []},Date.now(),preserved))};
+        }
         catch(error) { return {ok:false,error:error.message}; }
       }
       if(k==='todo.keepRemoved') {
@@ -1130,8 +1134,9 @@ def check_target_attention(page):
 def check_activity_backup(page):
     page.goto(ORIGIN + '/panel/index.html')
     todo = {'id': 'history-task', 'text': 'Audit <script> task\n' + 'Task detail. ' * 9000, 'done': False, 'createdAt': 1}
+    preserved = [{'id': 'damaged-task', 'text': 42, 'raw': {'keep': '<original>'}}]
     records = [{'id': f'event-{index}', 'todoId': todo['id'], 'at': 1000 + index, 'kind': 'updated', 'actor': 'user', 'title': f'History {index} <tag>', 'list': 'default', 'detail': 'Observed detail. ' * 170} for index in range(55)]
-    page.evaluate('data=>{sessionStorage.setItem("todos",JSON.stringify([data.todo]));sessionStorage.setItem("activity",JSON.stringify(data.records));}', {'todo': todo, 'records': records})
+    page.evaluate('data=>{sessionStorage.setItem("todos",JSON.stringify([data.todo,...data.preserved]));sessionStorage.setItem("activity",JSON.stringify(data.records));}', {'todo': todo, 'preserved': preserved, 'records': records})
     page.reload()
     center = page.get_by_role('region', name='Activity history')
     center.get_by_role('button', name='Activity history', exact=True).click()
@@ -1151,6 +1156,7 @@ def check_activity_backup(page):
     assert page.evaluate('new TextEncoder().encode(fixture.saved.data).length') > 240 * 1024
     assert page.evaluate('fixture.calls.filter(([kind])=>kind==="backup.read").length') > 1
     assert saved['version'] == 2 and saved['activity'] == records and saved['todos'] == [todo] and saved['launches'] == []
+    assert saved['preserved'] == preserved, f'Backup lost preserved records: {saved["preserved"]!r}'
     page.evaluate('sessionStorage.setItem("activity","[]")')
     page.reload()
     page.locator('#import-file').set_input_files({'name': 'full-backup.json', 'mimeType': 'application/json', 'buffer': json.dumps(saved).encode('utf-8')})
@@ -1160,7 +1166,7 @@ def check_activity_backup(page):
     expect(center.locator('li')).to_have_count(50)
     assert page.evaluate('JSON.parse(sessionStorage.getItem("todos"))[0].text') == todo['text']
     assert page.evaluate('fixture.calls.some(([kind,input])=>kind==="todo.import" && input.transferId)')
-    print('PASS: 活动分页并转义；超过240 KiB的备份分块往返，每个请求小于64 KiB，独立点击保存，恢复历史不改现有正文。')
+    print('PASS: 活动分页并转义；超过240 KiB的备份分块往返，每个请求小于64 KiB，独立点击保存，下载保留无法解码原文，恢复历史不改现有正文。')
 
 
 def check_large_snapshot(page):
