@@ -183,7 +183,9 @@ MOCK = """(() => {
           if (fixture.writeError) return {ok:false,error:fixture.writeError};
           const {applyTodoChanges} = await import('/src/core/todo-changes.ts');
           const {importFile} = await import('/src/core/transfer.ts');
-          const current = JSON.parse(sessionStorage.getItem('todos')) || [];
+          const {parseTodosWithPreserved} = await import('/src/core/todo-decoder.ts');
+          const stored = parseTodosWithPreserved(JSON.parse(sessionStorage.getItem('todos')));
+          const current = stored.todos;
           const prefs = JSON.parse(sessionStorage.getItem('prefs')) || {};
           const knownLists = Array.isArray(prefs.lists) ? prefs.lists : [];
           const imported = importFile(v.source, current, knownLists, prefs.list || 'default', () => `import-${++receiptNumber}`, Date.now(), '2026-11-19');
@@ -197,12 +199,17 @@ MOCK = """(() => {
             await orca.storage.set('activity',merged.activity);
             await orca.storage.set('launches',merged.launches);
           }
+          const preserved = (incoming?.preserved ?? []).reduce((records, record) =>
+            records.some(old => JSON.stringify(old) === JSON.stringify(record)) ? records : [...records, record], stored.preserved);
           const have = new Set(current.map(todo => todo.id));
           const added = imported.todos.filter(todo => !have.has(todo.id));
-          if (!added.length) return {ok:true, count:0, lists:[],...historyCounts};
+          if (!added.length) {
+            if (preserved.length !== stored.preserved.length) await orca.storage.set('todos', [...current, ...preserved]);
+            return {ok:true, count:0, lists:[],...historyCounts};
+          }
           const applied = applyTodoChanges(current, added.map(todo => ({kind:'create', todo})));
           if (imported.lists.length) await orca.storage.set('prefs', {...prefs, lists:[...knownLists, ...imported.lists]});
-          await orca.storage.set('todos', applied.todos);
+          await orca.storage.set('todos', [...applied.todos, ...preserved]);
           const token = `receipt-${++receiptNumber}`;
           receipts.set(token, applied.undo);
           return {ok:true, count:added.length, lists:imported.lists, ...historyCounts, undo:{token, count:added.length}};
@@ -1158,6 +1165,7 @@ def check_activity_backup(page):
     assert saved['version'] == 2 and saved['activity'] == records and saved['todos'] == [todo] and saved['launches'] == []
     assert saved['preserved'] == preserved, f'Backup lost preserved records: {saved["preserved"]!r}'
     page.evaluate('sessionStorage.setItem("activity","[]")')
+    page.evaluate('sessionStorage.setItem("todos","[]")')
     page.reload()
     page.locator('#import-file').set_input_files({'name': 'full-backup.json', 'mimeType': 'application/json', 'buffer': json.dumps(saved).encode('utf-8')})
     page.wait_for_function('JSON.parse(sessionStorage.getItem("activity")).length===55', timeout=20000)
@@ -1165,6 +1173,8 @@ def check_activity_backup(page):
     center.get_by_role('button', name='Activity history', exact=True).click()
     expect(center.locator('li')).to_have_count(50)
     assert page.evaluate('JSON.parse(sessionStorage.getItem("todos"))[0].text') == todo['text']
+    restored = page.evaluate('JSON.parse(sessionStorage.getItem("todos")).slice(1)')
+    assert restored == preserved, f'Import lost preserved records: {restored!r}'
     assert page.evaluate('fixture.calls.some(([kind,input])=>kind==="todo.import" && input.transferId)')
     print('PASS: 活动分页并转义；超过240 KiB的备份分块往返，每个请求小于64 KiB，独立点击保存，下载保留无法解码原文，恢复历史不改现有正文。')
 

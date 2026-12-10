@@ -13,7 +13,7 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ![TaskHarbor 任务与人工验收](assets/taskharbor-panel.png)
 
-> **0.0.3 候选版本。** 发布、插件索引和真实 Orca 验收待完成。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
+> **0.0.3 已发布。** 插件索引与部分真实宿主验收项仍在跟进，未通过项见[宿主验收](docs/HOST-ACCEPTANCE.md)。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
 
 ## 功能
 
@@ -38,13 +38,13 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ## 安装与开始
 
-插件清单声明 **Orca ≥ 1.4.248**；候选版本尚未完成真实 Orca 验收。发布后可从插件仓库安装：
+插件清单声明 **Orca ≥ 1.4.248**。可从插件仓库安装：
 
 ```powershell
 orca plugin install Bandersnatch0x/taskharbor@v0.0.3
 ```
 
-Orca 会显示所需权限。确认来源和权限后按宿主提示批准。首次自动索引可能延迟，可查看[插件索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)。发布后也可下载并解压 [v0.0.3 发行附件](https://github.com/Bandersnatch0x/taskharbor/releases/tag/v0.0.3)，再运行以下命令。
+Orca 会显示所需权限。确认来源和权限后按宿主提示批准。首次自动索引可能延迟，可查看[插件索引状态](https://www.onorca.dev/plugins/Bandersnatch0x/taskharbor)。也可直接下载并解压 [v0.0.3 发行附件](https://github.com/Bandersnatch0x/taskharbor/releases/tag/v0.0.3)，再运行以下命令。
 
 ```powershell
 orca plugin check ./taskharbor-plugin
