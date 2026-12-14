@@ -79,7 +79,7 @@ export function Summary({ state, now }: { state: UiState; now: number }) {
   ]
   const attention = !ready || state.screen === 'review' ? '' : targetAttention(state)
   return <><div className="ledger-centers"><ActivityCenter state={state} />{attention && <Markup html={attention} />}{state.screen !== 'review' && <ReminderCenter state={state} />}</div>
-    {state.screen !== 'review' && <>{ready && due.length > 0 && <div className="due-soon-notice" role="status">{effectiveLanguage(state.prefs.language, typeof document === 'undefined' ? 'en' : navigator.language) === 'en' ? due.length + (due.length === 1 ? ' to-do due soon' : ' to-dos due soon') : t('{count} to-do(s) due soon', { count: due.length })} · {titleOf(due[0])}</div>}
+    {(state.screen === 'tasks' || state.screen === 'calendar') && <>{ready && due.length > 0 && <div className="due-soon-notice" role="status">{effectiveLanguage(state.prefs.language, typeof document === 'undefined' ? 'en' : navigator.language) === 'en' ? due.length + (due.length === 1 ? ' to-do due soon' : ' to-dos due soon') : t('{count} to-do(s) due soon', { count: due.length })} · {titleOf(due[0])}</div>}
       <section className="task-filters"><Markup html={scopeCascade(state)} /><div className="projection-controls"><div className="status-tabs" role="group" aria-label={t('Task status')}>
         {views.map(view => <Action key={view.value} className="text-button status-tab" act="tab" value={view.value} aria-pressed={view.value === state.prefs.view}>{t(view.label)}{ready && <span className="count">{view.value === state.prefs.view ? shown.length : view.count}</span>}</Action>)}
       </div><div className="order-picker anchor picker-anchor"><span className="field-label">{t('Sort')}</span>

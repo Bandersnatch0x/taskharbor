@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import type { Todo } from '../core/types.ts'
 import type { OrcaProject } from '../protocol.ts'
 import { addUndoPending, DEFAULT_PREFS, EMPTY_FORM, formOf, initialState, removeUndoPending, type UiState } from './state.ts'
+import { panelSession } from './panel-session.ts'
 import { matchSlash } from '../core/task-text.ts'
 import { targetAttention } from './attention.ts'
 import { launchLine } from './launch.ts'
@@ -83,6 +84,48 @@ test('task counts remain unknown until both snapshots are ready in every render 
   }
   assert.ok(header(stateOf(), NOW).includes('0 open'))
   assert.ok(summary(stateOf(), NOW).includes('class="count">0</span>'))
+})
+
+test('pending review collects actionable turns across lists and shows each card source', () => {
+  const first: Todo = { id: 'first-turn', text: 'Reconcile the first ledger', done: false, createdAt: 1,
+    completionPolicy: 'review_required', agent: { terminalId: 'term_1', title: 'Agent', sentAt: 7, startedAt: 20,
+      state: 'done', outcome: 'success', outcomeAt: 30, settled: true, review: { status: 'pending', at: 30 } } }
+  const second = { ...first, id: 'second-turn', text: 'Reconcile the second ledger', list: 'second' }
+  const state = stateOf({ screen: 'review-queue', search: 'unmatched', prefs: { ...DEFAULT_PREFS, language: 'en',
+    lists: [...DEFAULT_PREFS.lists, { id: 'second', title: 'Second ledger' }], view: 'done', scope: 'current' },
+    todos: [first, second, { ...first, id: 'completed-turn', done: true },
+      { ...first, id: 'archived-turn', archivedAt: 32 },
+      { ...first, id: 'stale-turn', agent: { ...first.agent!, review: { status: 'pending', at: 29 } } },
+      { ...first, id: 'unsettled-turn', agent: { ...first.agent!, settled: false } }] })
+  const html = list(state, NOW)
+  assert.deepEqual([...html.matchAll(/<li\b[^>]*data-id="([^"]+)"/g)].map(match => match[1]), ['first-turn', 'second-turn'])
+  for (const [id, title] of [[first.id, DEFAULT_PREFS.lists[0].title], [second.id, 'Second ledger']]) {
+    const card = html.match(new RegExp(`<li\\b[^>]*data-id="${id}"[\\s\\S]*?</li>`))?.[0] ?? ''
+    assert.ok(card.includes(`List: ${title}`), card)
+    assert.ok(control(card, 'review-accept').includes('data-review-at="30"'))
+    assert.ok(control(card, 'review-changes').includes('data-sent-at="7"'))
+  }
+})
+
+test('the pending review toggle leaves the current draft and task scope intact', () => {
+  const state = stateOf({ prefs: { ...DEFAULT_PREFS, language: 'en', scope: 'current' } })
+  const session = panelSession(state, () => {})
+  assert.ok(session.openAdd())
+  session.change('add', { text: 'Keep this draft', tags: 'ledger' })
+  const draft = { ...state.draft }
+  session.close('add')
+  const initial = control(header(state, NOW), 'screen', 'review-queue')
+  assert.match(initial, /^<button\b.*type="button".*aria-pressed="false"/)
+  session.screen('review-queue')
+  const active = header(state, NOW)
+  assert.ok(control(active, 'screen', 'review-queue').includes('aria-pressed="true"'))
+  assert.ok(control(active, 'screen', 'tasks').includes('aria-pressed="false"'))
+  assert.ok(active.includes('>Pending review</button>'))
+  assert.ok(header({ ...state, prefs: { ...state.prefs, language: 'zh-CN' } }, NOW).includes('>待验收</button>'))
+  session.screen('tasks')
+  assert.equal(state.prefs.scope, 'current')
+  assert.ok(session.openAdd())
+  assert.deepEqual(state.draft, draft)
 })
 
 test('scope controls expose their selected value and review owns a full-row scope host', () => {

@@ -19,6 +19,7 @@ const chinese: Record<string, string> = {
   'What must be true when this task is finished?': '任务完成时需要满足哪些条件？',
   'Started once': '已启动 1 次', 'Started {count} times': '已启动 {count} 次', 'Latest {time}': '最近 {time}',
   'Created {created} · Completed {completed} · Human reviews {review} · Agent activity {agent} · Overdue now {overdue}': '新增 {created} · 完成 {completed} · 人工验收 {review} · Agent 活动 {agent} · 当前逾期 {overdue}',
+  'Pending review': '待验收', 'No tasks pending review': '没有待验收任务', 'List: {title}': '列表：{title}',
   'Review': '回顾', 'Review period': '回顾周期', 'Daily review': '日报', 'Weekly review': '周报', 'Reference date': '参考日期',
   'Previous period': '上一周期', 'Next period': '下一周期', 'This week': '本周', 'Loading review…': '正在读取回顾…',
   'Could not load review: {error}': '无法读取回顾：{error}', 'Export report JSON': '导出报表 JSON',

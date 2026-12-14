@@ -18,6 +18,7 @@ function EmptyTasks({ state }: { state: UiState }) {
   const t = translator(state.prefs.language)
   const reason = emptyTaskReason(state)
   const messages: Record<EmptyTaskReason, { title: string; detail: string }> = {
+    'review-queue-empty': { title: 'No tasks pending review', detail: '' },
     'workspace-unverified': { title: 'Workspace unavailable', detail: 'Orca cannot verify the current workspace. Choose a workspace or clear the scope.' },
     'scope-empty': { title: 'No tasks in this workspace', detail: 'Choose another workspace or show all tasks.' },
     'date-empty': { title: 'No scheduled work', detail: 'No tasks on this date match the current filters.' },
@@ -29,7 +30,7 @@ function EmptyTasks({ state }: { state: UiState }) {
     filtered: { title: 'Nothing in this selection', detail: 'Change the filters or search to see more tasks.' },
   }
   const message = messages[reason]
-  return <section className="empty" data-empty-reason={reason}><h3 className="empty-title">{t(message.title)}</h3><p className="empty-detail">{t(message.detail)}</p>
+  return <section className="empty" data-empty-reason={reason}><h3 className="empty-title">{t(message.title)}</h3>{message.detail && <p className="empty-detail">{t(message.detail)}</p>}
     {reason === 'list-empty' && <Action className="button" act="add-toggle">{t('Add task')}</Action>}</section>
 }
 
@@ -45,7 +46,7 @@ export function TaskList({ state, now }: { state: UiState; now: number }) {
     })}</ul>
   }
   if (!tasks.length) return <EmptyTasks state={state} />
-  if (state.prefs.sort === 'manual' || state.screen === 'calendar') return rows(tasks)
+  if (state.prefs.sort === 'manual' || state.screen === 'calendar' || state.screen === 'review-queue') return rows(tasks)
   return <>{[...groupTodos(tasks)].map(([scope, items]) => <section key={scope} className="workspace-group"><div className="group-heading"><h3>{groupLabel(state.projects, items[0].binding, state.prefs.language)}</h3>{(['overdue', 'today'] as const).map(status => {
     const count = items.filter(task => !task.done && task.archivedAt === undefined && deadlineStatus(task, now) === status).length
     return <Action key={status} className="text-button" act="group-due" scope={scope} value={status} disabled={!count}>{t(status === 'today' ? '{count} due today' : '{count} overdue', { count })}</Action>

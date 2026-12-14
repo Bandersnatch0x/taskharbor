@@ -850,7 +850,7 @@ function togglePicker(kind: UiState['popover'], control: HTMLElement): void {
 
 const navigationCommands: Record<string, Command> = {
   screen: ({ value }) => {
-    if (value !== 'tasks' && value !== 'calendar' && value !== 'review') return
+    if (value !== 'tasks' && value !== 'calendar' && value !== 'review' && value !== 'review-queue') return
     session.screen(value)
     publish()
     focusAction({ act: 'screen', value: value === 'calendar' ? 'tasks' : value })

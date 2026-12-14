@@ -116,7 +116,7 @@ export function removeUndoPending(pending: readonly string[], token: string): st
 }
 
 export interface UiState {
-  screen: 'tasks' | 'calendar' | 'review'
+  screen: 'tasks' | 'calendar' | 'review' | 'review-queue'
   /** Whether the tasks page shows the calendar drawer. Session-only: not persisted. */
   calendarOpen: boolean
   calendar: { day: string; undated: boolean }

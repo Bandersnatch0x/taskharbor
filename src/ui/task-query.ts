@@ -1,5 +1,5 @@
 // Own the pure task projection used by the panel, without coupling selection rules to UI state writes.
-import { listOf, priorityOf } from '../core/todos.ts'
+import { listOf, pendingReview, priorityOf } from '../core/todos.ts'
 import { sortByPriority, taskCounts } from '../core/task-presentation.ts'
 import { taskLabels } from '../core/task-labels.ts'
 import { calendarDate } from '../core/calendar.ts'
@@ -8,6 +8,7 @@ import { type DueFilter, type Prefs, type Sort } from '../core/prefs.ts'
 import { type Todo } from '../core/types.ts'
 import type { OrcaProject } from '../protocol.ts'
 import { focusedScope, matchesScope } from './scope.ts'
+import type { UiState } from './state.ts'
 
 type ListState = { todos: Todo[]; prefs: Prefs }
 type ScopeState = ListState & { projects: OrcaProject[]; focusedWorkspaceId: string | null }
@@ -99,22 +100,20 @@ export function filteredTodos(state: ScopeState & { search: string }, now: numbe
   return sorted(groups.open, state.prefs.sort).concat(sorted(groups.done, state.prefs.sort))
 }
 
-export function visibleTodos(state: ScopeState & {
-  search: string
-  screen: 'tasks' | 'calendar' | 'review'
-  calendar: { day: string; undated: boolean }
-}, now: number): Todo[] {
-  const todos = filteredTodos(state, now)
+export function visibleTodos(state: ScopeState & Pick<UiState, 'search' | 'screen' | 'calendar'>, now: number): Todo[] {
   if (state.screen === 'review') return []
+  if (state.screen === 'review-queue') return state.todos.filter(pendingReview)
+  const todos = filteredTodos(state, now)
   if (state.screen === 'tasks') return todos
   const selected = state.calendar.undated ? undefined : state.calendar.day
   return todos.filter(todo => calendarDate(todo) === selected)
 }
 
-export type EmptyTaskReason = 'workspace-unverified' | 'scope-empty' | 'date-empty' | 'undated-empty' | 'list-empty' | 'open-empty' | 'done-empty' | 'archive-empty' | 'filtered'
+export type EmptyTaskReason = 'review-queue-empty' | 'workspace-unverified' | 'scope-empty' | 'date-empty' | 'undated-empty' | 'list-empty' | 'open-empty' | 'done-empty' | 'archive-empty' | 'filtered'
 
 /** Explain the first empty projection stage after visibleTodos has returned no rows. */
 export function emptyTaskReason(state: Parameters<typeof visibleTodos>[0]): EmptyTaskReason {
+  if (state.screen === 'review-queue') return 'review-queue-empty'
   if (state.prefs.scope === 'current' && !focusedScope(state.projects, state.focusedWorkspaceId)) return 'workspace-unverified'
   if (state.screen === 'calendar') return state.calendar.undated ? 'undated-empty' : 'date-empty'
   const scoped = scopedTodos(state)

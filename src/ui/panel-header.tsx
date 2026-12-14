@@ -18,6 +18,7 @@ function RenameField({ title, label }: { title: string; label: string }) {
 export function Navigation({ state, now }: { state: UiState; now: number }) {
   const t = translator(state.prefs.language)
   const ready = taskDataReady(state)
+  const taskFilters = state.screen === 'tasks' || state.screen === 'calendar'
   const loadFailed = state.todoLoad.status === 'error' || state.prefsLoad.status === 'error'
   const counts = ready ? countsOf(scopedTodos(state), now) : { open: 0, done: 0, archived: 0, urgent: 0, overdue: 0, dueSoon: 0 }
   const title = currentList(state.prefs).title
@@ -26,7 +27,7 @@ export function Navigation({ state, now }: { state: UiState; now: number }) {
     if (count) badges.push(<span key={key} className={cls || undefined}>{t(key, { count })}</span>)
   }
   return <><nav className="screen-nav" aria-label={t('Views')}>
-    {(['tasks', 'review'] as const).map(value => <Action key={value} className="text-button" act="screen" value={value} aria-pressed={value === 'tasks' ? state.screen !== 'review' : state.screen === value}>{t(value === 'tasks' ? 'Tasks' : 'Review')}</Action>)}
+    {([['tasks', 'Tasks'], ['review-queue', 'Pending review'], ['review', 'Review']] as const).map(([value, label]) => <Action key={value} className="text-button" act="screen" value={value} aria-pressed={value === 'tasks' ? taskFilters : state.screen === value}>{t(label)}</Action>)}
     <Action className="text-button screen-calendar" act="calendar-toggle" aria-pressed={state.calendarOpen || state.screen === 'calendar'}><Glyph name="calendar" />{t('Calendar')}</Action>
     <div className="anchor nav-anchor"><Tool act="settings-toggle" popup="menu" name="gear" label={t('Settings')} aria-haspopup="menu" aria-expanded={state.popover === 'settings'} />{state.popover === 'settings' && <SettingsMenu state={state} />}</div>
   </nav><div className="list-toolbar"><section className="list-workspace" aria-label={t('Tasks')}><header className="list-identity">
@@ -36,7 +37,7 @@ export function Navigation({ state, now }: { state: UiState; now: number }) {
     </header>{state.renaming && <label className="rename-session">{t('List name')}<RenameField title={title} label={t('List name')} /></label>}
     <div className="ledger-metrics" role="group" aria-label={t('Task counts')}>{badges}</div><div className="task-entry-toolbar">
     <Action className="button primary add-task" act="add-toggle" aria-label={t(state.adding ? 'Close' : 'New to-do')}><Glyph name={state.adding ? 'close' : 'plus'} /><span>{t(state.adding ? 'Close' : 'Add task')}</span></Action><span className="grow" />
-    {state.screen !== 'review' && <><Tool act="search-toggle" name="search" label={t(state.searching ? 'Close search' : 'Search')} aria-expanded={state.searching} />
+    {taskFilters && <><Tool act="search-toggle" name="search" label={t(state.searching ? 'Close search' : 'Search')} aria-expanded={state.searching} />
       <div className="anchor"><Tool act="filter-toggle" popup="menu" name="filter" label={t(taskQuery(state).filtered ? 'Filter (active)' : 'Filter')} aria-expanded={state.popover === 'filter'} aria-haspopup="dialog" data-on={taskQuery(state).filtered ? 'true' : undefined} />{state.popover === 'filter' && <FilterMenu state={state} />}</div></>}
     </div></section><nav className="utility-bar" aria-label={t('Lists, export and import')}><div className="anchor"><Action className="text-button" act="lists-manage" popup="menu" aria-haspopup="menu" aria-expanded={state.popover === 'lists-manage'}><Glyph name="list" />{t('Lists')}</Action>{state.popover === 'lists-manage' && <ListsMenu state={state} />}</div>
     <Action className="text-button" act="import" disabled={!!state.transfer}><Glyph name="upload" />{t('Import')}</Action>

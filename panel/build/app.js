@@ -8581,6 +8581,9 @@ var ve = {
 	"Started {count} times": "已启动 {count} 次",
 	"Latest {time}": "最近 {time}",
 	"Created {created} · Completed {completed} · Human reviews {review} · Agent activity {agent} · Overdue now {overdue}": "新增 {created} · 完成 {completed} · 人工验收 {review} · Agent 活动 {agent} · 当前逾期 {overdue}",
+	"Pending review": "待验收",
+	"No tasks pending review": "没有待验收任务",
+	"List: {title}": "列表：{title}",
 	Review: "回顾",
 	"Review period": "回顾周期",
 	"Daily review": "日报",
@@ -9809,13 +9812,15 @@ function mn(e, t) {
 	return fn(r.open, e.prefs.sort).concat(fn(r.done, e.prefs.sort));
 }
 function hn(e, t) {
-	let n = mn(e, t);
 	if (e.screen === "review") return [];
+	if (e.screen === "review-queue") return e.todos.filter(Xe);
+	let n = mn(e, t);
 	if (e.screen === "tasks") return n;
 	let r = e.calendar.undated ? void 0 : e.calendar.day;
 	return n.filter((e) => Wt(e) === r);
 }
 function gn(e) {
+	if (e.screen === "review-queue") return "review-queue-empty";
 	if (e.prefs.scope === "current" && !tn(e.projects, e.focusedWorkspaceId)) return "workspace-unverified";
 	if (e.screen === "calendar") return e.calendar.undated ? "undated-empty" : "date-empty";
 	let t = sn(e);
@@ -10587,87 +10592,90 @@ function nr({ state: e, task: t }) {
 		]
 	});
 }
-function rr({ details: e, now: t, language: n }) {
-	let r = F(n), { status: i, association: a, audit: o } = e;
+function rr({ details: e, now: t, language: n, filterTags: r }) {
+	let i = F(n), { status: a, association: o, audit: s } = e;
 	return /* @__PURE__ */ (0, S.jsxs)("div", {
 		className: "task-facts",
 		children: [
-			i && /* @__PURE__ */ (0, S.jsxs)("div", {
+			a && /* @__PURE__ */ (0, S.jsxs)("div", {
 				className: "meta task-status",
 				children: [
-					i.priority && /* @__PURE__ */ (0, S.jsx)("span", {
-						className: `meta-item priority-text priority-${i.priority}`,
-						children: r(Ke[i.priority])
+					a.priority && /* @__PURE__ */ (0, S.jsx)("span", {
+						className: `meta-item priority-text priority-${a.priority}`,
+						children: i(Ke[a.priority])
 					}),
-					i.checklist && /* @__PURE__ */ (0, S.jsxs)("label", {
+					a.checklist && /* @__PURE__ */ (0, S.jsxs)("label", {
 						className: "meta-item progress",
 						children: [/* @__PURE__ */ (0, S.jsx)("progress", {
-							value: i.checklist.done,
-							max: i.checklist.total,
-							"aria-label": r("Checklist progress"),
-							title: r("{done} of {total} done", i.checklist)
+							value: a.checklist.done,
+							max: a.checklist.total,
+							"aria-label": i("Checklist progress"),
+							title: i("{done} of {total} done", a.checklist)
 						}), /* @__PURE__ */ (0, S.jsxs)("span", { children: [
-							i.checklist.done,
+							a.checklist.done,
 							"/",
-							i.checklist.total
+							a.checklist.total
 						] })]
 					}),
-					i.agent && /* @__PURE__ */ (0, S.jsxs)("span", {
-						className: `meta-item agent${i.agent.state ? ` agent-${i.agent.state}` : ""}`,
-						title: r("Sent to {name}", { name: i.agent.title }),
+					a.agent && /* @__PURE__ */ (0, S.jsxs)("span", {
+						className: `meta-item agent${a.agent.state ? ` agent-${a.agent.state}` : ""}`,
+						title: i("Sent to {name}", { name: a.agent.title }),
 						children: [
 							/* @__PURE__ */ (0, S.jsx)("span", {
 								className: "truncate",
-								children: i.agent.title
+								children: a.agent.title
 							}),
-							i.agent.state && /* @__PURE__ */ (0, S.jsx)("span", {
+							a.agent.state && /* @__PURE__ */ (0, S.jsx)("span", {
 								className: "agent-state agent-state-label",
-								children: r({
+								children: i({
 									working: "working",
 									blocked: "needs you",
 									waiting: "waiting",
 									done: "finished",
 									gone: "closed"
-								}[i.agent.state])
+								}[a.agent.state])
 							}),
-							i.agent.outcome && /* @__PURE__ */ (0, S.jsx)("span", {
-								className: `agent-state agent-result agent-result-${i.agent.outcome}`,
-								children: r("Result: " + i.agent.outcome)
+							a.agent.outcome && /* @__PURE__ */ (0, S.jsx)("span", {
+								className: `agent-state agent-result agent-result-${a.agent.outcome}`,
+								children: i("Result: " + a.agent.outcome)
 							}),
-							i.agent.review === "pending" && /* @__PURE__ */ (0, S.jsx)("span", {
+							a.agent.review === "pending" && /* @__PURE__ */ (0, S.jsx)("span", {
 								className: "agent-state agent-review agent-review-pending",
-								children: r("Needs review")
+								children: i("Needs review")
 							}),
-							i.agent.review === "changes" && /* @__PURE__ */ (0, S.jsx)("span", {
+							a.agent.review === "changes" && /* @__PURE__ */ (0, S.jsx)("span", {
 								className: "agent-state agent-review agent-review-changes",
-								children: r("Needs changes")
+								children: i("Needs changes")
 							})
 						]
 					})
 				]
 			}),
-			a && /* @__PURE__ */ (0, S.jsxs)("div", {
+			o && /* @__PURE__ */ (0, S.jsxs)("div", {
 				className: "meta task-context",
-				children: [a.project && /* @__PURE__ */ (0, S.jsxs)("span", {
+				children: [o.project && /* @__PURE__ */ (0, S.jsxs)("span", {
 					className: "meta-item",
-					title: r("Text label (not bound)"),
+					title: i("Text label (not bound)"),
 					children: [/* @__PURE__ */ (0, S.jsx)(P, { name: "folder" }), /* @__PURE__ */ (0, S.jsx)("span", {
 						className: "truncate",
-						children: a.project
+						children: o.project
 					})]
-				}), a.tags.map((e, t) => /* @__PURE__ */ (0, S.jsxs)(T, {
+				}), o.tags.map((e, t) => r ? /* @__PURE__ */ (0, S.jsxs)(T, {
 					className: "chip",
 					act: "tag",
 					value: e,
-					title: r("Show only #{tag}", { tag: e }),
+					title: i("Show only #{tag}", { tag: e }),
+					children: ["#", e]
+				}, `${e}:${t}`) : /* @__PURE__ */ (0, S.jsxs)("span", {
+					className: "chip",
 					children: ["#", e]
 				}, `${e}:${t}`))]
 			}),
 			/* @__PURE__ */ (0, S.jsxs)("div", {
 				className: "meta task-audit",
-				children: [/* @__PURE__ */ (0, S.jsx)("span", { children: er(o.createdAt, t, n) }), o.fromAgent && /* @__PURE__ */ (0, S.jsx)("span", {
-					title: r("Added through the agent inbox"),
-					children: r("from an agent")
+				children: [/* @__PURE__ */ (0, S.jsx)("span", { children: er(s.createdAt, t, n) }), s.fromAgent && /* @__PURE__ */ (0, S.jsx)("span", {
+					title: i("Added through the agent inbox"),
+					children: i("from an agent")
 				})]
 			})
 		]
@@ -10770,7 +10778,7 @@ function ar({ state: e, task: t, model: n }) {
 	});
 }
 function or({ state: e, task: t, now: n }) {
-	let r = F(e.prefs.language), i = $n(e, t);
+	let r = F(e.prefs.language), i = $n(e, t), a = e.screen === "review-queue", o = Je(t), s = a ? e.prefs.lists.find((e) => e.id === o)?.title ?? o : void 0;
 	return /* @__PURE__ */ (0, S.jsxs)("li", {
 		className: i.className,
 		"data-id": t.id,
@@ -10817,7 +10825,7 @@ function or({ state: e, task: t, now: n }) {
 								}, e.id))
 							})]
 						}),
-						!i.archived && /* @__PURE__ */ (0, S.jsx)("span", {
+						!i.archived && !a && /* @__PURE__ */ (0, S.jsx)("span", {
 							className: "grip",
 							draggable: !0,
 							role: "button",
@@ -10850,6 +10858,11 @@ function or({ state: e, task: t, now: n }) {
 			/* @__PURE__ */ (0, S.jsxs)("section", {
 				className: "record-facts",
 				children: [
+					s && /* @__PURE__ */ (0, S.jsx)("div", {
+						className: "meta",
+						"data-source-list": o,
+						children: r("List: {title}", { title: s })
+					}),
 					/* @__PURE__ */ (0, S.jsx)(tr, {
 						task: t,
 						now: n,
@@ -10871,7 +10884,8 @@ function or({ state: e, task: t, now: n }) {
 					/* @__PURE__ */ (0, S.jsx)(rr, {
 						details: i.details,
 						now: n,
-						language: e.prefs.language
+						language: e.prefs.language,
+						filterTags: !a
 					})
 				]
 			}),
@@ -10886,6 +10900,10 @@ function or({ state: e, task: t, now: n }) {
 // src/ui/panel-content.tsx
 function sr({ state: e }) {
 	let t = F(e.prefs.language), n = gn(e), r = {
+		"review-queue-empty": {
+			title: "No tasks pending review",
+			detail: ""
+		},
 		"workspace-unverified": {
 			title: "Workspace unavailable",
 			detail: "Orca cannot verify the current workspace. Choose a workspace or clear the scope."
@@ -10931,7 +10949,7 @@ function sr({ state: e }) {
 				className: "empty-title",
 				children: t(r.title)
 			}),
-			/* @__PURE__ */ (0, S.jsx)("p", {
+			r.detail && /* @__PURE__ */ (0, S.jsx)("p", {
 				className: "empty-detail",
 				children: t(r.detail)
 			}),
@@ -10958,7 +10976,7 @@ function cr({ state: e, now: t }) {
 			})
 		});
 	};
-	return r.length ? e.prefs.sort === "manual" || e.screen === "calendar" ? i(r) : /* @__PURE__ */ (0, S.jsx)(S.Fragment, { children: [...an(r)].map(([r, a]) => /* @__PURE__ */ (0, S.jsxs)("section", {
+	return r.length ? e.prefs.sort === "manual" || e.screen === "calendar" || e.screen === "review-queue" ? i(r) : /* @__PURE__ */ (0, S.jsx)(S.Fragment, { children: [...an(r)].map(([r, a]) => /* @__PURE__ */ (0, S.jsxs)("section", {
 		className: "workspace-group",
 		children: [/* @__PURE__ */ (0, S.jsxs)("div", {
 			className: "group-heading",
@@ -11167,31 +11185,31 @@ function hr({ title: e, label: t }) {
 	});
 }
 function gr({ state: e, now: t }) {
-	let n = F(e.prefs.language), r = It(e), i = e.todoLoad.status === "error" || e.prefsLoad.status === "error", a = r ? cn(sn(e), t) : {
+	let n = F(e.prefs.language), r = It(e), i = e.screen === "tasks" || e.screen === "calendar", a = e.todoLoad.status === "error" || e.prefsLoad.status === "error", o = r ? cn(sn(e), t) : {
 		open: 0,
 		done: 0,
 		archived: 0,
 		urgent: 0,
 		overdue: 0,
 		dueSoon: 0
-	}, o = Dt(e.prefs).title, s = [/* @__PURE__ */ (0, S.jsx)("span", { children: r ? n("{count} open", { count: a.open }) : n(i ? "Task counts unavailable" : "Loading…") }, "open")];
+	}, s = Dt(e.prefs).title, c = [/* @__PURE__ */ (0, S.jsx)("span", { children: r ? n("{count} open", { count: o.open }) : n(a ? "Task counts unavailable" : "Loading…") }, "open")];
 	for (let [e, t, r] of [
 		[
-			a.urgent,
+			o.urgent,
 			"{count} urgent",
 			""
 		],
 		[
-			a.overdue,
+			o.overdue,
 			"{count} overdue",
 			"overdue"
 		],
 		[
-			a.dueSoon,
+			o.dueSoon,
 			"{count} due soon",
 			""
 		]
-	]) e && s.push(/* @__PURE__ */ (0, S.jsx)("span", {
+	]) e && c.push(/* @__PURE__ */ (0, S.jsx)("span", {
 		className: r || void 0,
 		children: n(t, { count: e })
 	}, t));
@@ -11199,12 +11217,16 @@ function gr({ state: e, now: t }) {
 		className: "screen-nav",
 		"aria-label": n("Views"),
 		children: [
-			["tasks", "review"].map((t) => /* @__PURE__ */ (0, S.jsx)(T, {
+			[
+				["tasks", "Tasks"],
+				["review-queue", "Pending review"],
+				["review", "Review"]
+			].map(([t, r]) => /* @__PURE__ */ (0, S.jsx)(T, {
 				className: "text-button",
 				act: "screen",
 				value: t,
-				"aria-pressed": t === "tasks" ? e.screen !== "review" : e.screen === t,
-				children: n(t === "tasks" ? "Tasks" : "Review")
+				"aria-pressed": t === "tasks" ? i : e.screen === t,
+				children: n(r)
 			}, t)),
 			/* @__PURE__ */ (0, S.jsxs)(T, {
 				className: "text-button screen-calendar",
@@ -11241,19 +11263,19 @@ function gr({ state: e, now: t }) {
 							"aria-expanded": e.popover === "lists",
 							"aria-haspopup": "menu",
 							title: n("Lists"),
-							children: [/* @__PURE__ */ (0, S.jsx)("strong", { children: o }), /* @__PURE__ */ (0, S.jsx)(P, { name: "list" })]
+							children: [/* @__PURE__ */ (0, S.jsx)("strong", { children: s }), /* @__PURE__ */ (0, S.jsx)(P, { name: "list" })]
 						}), e.popover === "lists" && /* @__PURE__ */ (0, S.jsx)(Cn, { state: e })]
 					}), /* @__PURE__ */ (0, S.jsxs)(T, {
 						className: "text-button",
 						act: "title-edit",
-						"aria-label": n("Rename the list, now \"{title}\"", { title: o }),
+						"aria-label": n("Rename the list, now \"{title}\"", { title: s }),
 						children: [/* @__PURE__ */ (0, S.jsx)(P, { name: "edit" }), n("Rename")]
 					})]
 				}),
 				e.renaming && /* @__PURE__ */ (0, S.jsxs)("label", {
 					className: "rename-session",
 					children: [n("List name"), /* @__PURE__ */ (0, S.jsx)(hr, {
-						title: o,
+						title: s,
 						label: n("List name")
 					})]
 				}),
@@ -11261,7 +11283,7 @@ function gr({ state: e, now: t }) {
 					className: "ledger-metrics",
 					role: "group",
 					"aria-label": n("Task counts"),
-					children: s
+					children: c
 				}),
 				/* @__PURE__ */ (0, S.jsxs)("div", {
 					className: "task-entry-toolbar",
@@ -11273,7 +11295,7 @@ function gr({ state: e, now: t }) {
 							children: [/* @__PURE__ */ (0, S.jsx)(P, { name: e.adding ? "close" : "plus" }), /* @__PURE__ */ (0, S.jsx)("span", { children: n(e.adding ? "Close" : "Add task") })]
 						}),
 						/* @__PURE__ */ (0, S.jsx)("span", { className: "grow" }),
-						e.screen !== "review" && /* @__PURE__ */ (0, S.jsxs)(S.Fragment, { children: [/* @__PURE__ */ (0, S.jsx)(he, {
+						i && /* @__PURE__ */ (0, S.jsxs)(S.Fragment, { children: [/* @__PURE__ */ (0, S.jsx)(he, {
 							act: "search-toggle",
 							name: "search",
 							label: n(e.searching ? "Close search" : "Search"),
@@ -11639,7 +11661,7 @@ function Or({ state: e, now: t }) {
 			c && /* @__PURE__ */ (0, S.jsx)(E, { html: c }),
 			e.screen !== "review" && /* @__PURE__ */ (0, S.jsx)(Er, { state: e })
 		]
-	}), e.screen !== "review" && /* @__PURE__ */ (0, S.jsxs)(S.Fragment, { children: [r && o.length > 0 && /* @__PURE__ */ (0, S.jsxs)("div", {
+	}), (e.screen === "tasks" || e.screen === "calendar") && /* @__PURE__ */ (0, S.jsxs)(S.Fragment, { children: [r && o.length > 0 && /* @__PURE__ */ (0, S.jsxs)("div", {
 		className: "due-soon-notice",
 		role: "status",
 		children: [
@@ -13441,7 +13463,7 @@ function go({ host: e, state: t, events: n, kinds: r, dismiss: i, closed: a, imp
 					/* @__PURE__ */ (0, S.jsx)("div", {
 						className: "toolbar",
 						id: "toolbar",
-						hidden: t.screen === "review" || !t.searching,
+						hidden: t.screen === "review" || t.screen === "review-queue" || !t.searching,
 						children: /* @__PURE__ */ (0, S.jsxs)("label", {
 							className: "search",
 							children: [
@@ -15099,7 +15121,7 @@ function ns(e) {
 	}
 	let ot = {
 		screen: ({ value: e }) => {
-			(e === "tasks" || e === "calendar" || e === "review") && (n.screen(e), b(), d({
+			(e === "tasks" || e === "calendar" || e === "review" || e === "review-queue") && (n.screen(e), b(), d({
 				act: "screen",
 				value: e === "calendar" ? "tasks" : e
 			}), e === "review" && Te());

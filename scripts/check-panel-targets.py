@@ -724,11 +724,22 @@ def check_completion(page):
     page.reload()
     assert 'Needs review' in page.locator('.task-status').inner_text()
     assert page.locator('[data-act="done"]').count() == 0
+    page.get_by_role('button', name='New to-do').click()
+    draft = page.get_by_role('textbox', name='Task title', exact=True)
+    draft.fill('Keep this draft across views')
+    page.keyboard.press('Escape')
+    queue = page.get_by_role('button', name='Pending review', exact=True)
+    queue.press('Enter', timeout=3000)
+    expect(queue).to_have_attribute('aria-pressed', 'true')
+    expect(queue).to_be_focused()
+    expect(page.get_by_role('button', name='Tasks', exact=True)).to_have_attribute('aria-pressed', 'false')
+    expect(page.locator('#list .row')).to_have_count(1)
+    expect(page.locator('#list [data-drag]')).to_have_count(0)
     link = {'terminalId': 'term_review', 'environmentId': 'env-build', 'sentAt': 7}
     rejected = {**todo, 'agent': {**todo['agent'], 'review': {'status': 'changes_requested', 'at': 30}}}
     page.evaluate('row => {fixture.completionReply = {ok:true,todos:[row]}}', rejected)
     page.get_by_role('button', name='Needs changes', exact=True).click()
-    page.wait_for_function('document.querySelector(".task-status")?.textContent.includes("Needs changes")')
+    expect(page.locator('#list .row')).to_have_count(0)
     assert page.locator('[data-act="review-accept"]').count() == 0
     assert page.evaluate('fixture.calls.findLast(([kind])=>kind==="todo.review")') == ['todo.review', {'id': 'review', 'link': link, 'at': 30, 'action': 'changes_requested'}]
     assert not page.evaluate('JSON.parse(sessionStorage.getItem("todos"))[0].done')
@@ -750,6 +761,11 @@ def check_completion(page):
     page.get_by_role('button', name='Accept and complete', exact=True).click()
     page.wait_for_function('JSON.parse(sessionStorage.getItem("todos"))[0].done')
     assert page.evaluate('fixture.calls.findLast(([kind])=>kind==="todo.review")') == ['todo.review', {'id': 'review', 'link': link, 'at': 50, 'action': 'accept'}]
+    expect(page.locator('#list .row')).to_have_count(0)
+    page.get_by_role('button', name='Tasks', exact=True).click()
+    page.get_by_role('button', name='New to-do').click()
+    expect(draft).to_have_value('Keep this draft across views')
+    page.keyboard.press('Escape')
     print('PASS: 旧按钮保留旧轮次并显示拒绝原因，当前轮次通过验收后完成。')
 
     manual = {'id': 'manual', 'text': '人工完成', 'done': False, 'createdAt': 1, 'completionPolicy': 'manual'}

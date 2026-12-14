@@ -5,7 +5,7 @@ import { Glyph, Menu, Tool } from './panel-primitives.tsx'
 import { Picker } from './panel-picker.tsx'
 import { renderMarkdown } from '../core/task-text.ts'
 import { dayOf, deadlineStatus, dueLabel, isDueSoon, localMinute, offsetLabel } from '../core/deadline.ts'
-import { PRIORITY_LABELS } from '../core/todos.ts'
+import { listOf, PRIORITY_LABELS } from '../core/todos.ts'
 import { DEFAULT_LIST, type Todo } from '../core/types.ts'
 import { effectiveLanguage, translator, type Language } from '../core/i18n.ts'
 import { boundProject, boundWorkspace } from './target.ts'
@@ -56,7 +56,7 @@ function Binding({ state, task }: { state: UiState; task: Todo }) {
   return <div className="binding-line">{text} · {t(reason)}</div>
 }
 
-function Metadata({ details, now, language }: { details: TaskCardModel['details']; now: number; language: Language }) {
+function Metadata({ details, now, language, filterTags }: { details: TaskCardModel['details']; now: number; language: Language; filterTags: boolean }) {
   const t = translator(language)
   const { status, association, audit } = details
   const labels = { working: 'working', blocked: 'needs you', waiting: 'waiting', done: 'finished', gone: 'closed' }
@@ -72,7 +72,9 @@ function Metadata({ details, now, language }: { details: TaskCardModel['details'
     </div>}
     {association && <div className="meta task-context">
       {association.project && <span className="meta-item" title={t('Text label (not bound)')}><Glyph name="folder" /><span className="truncate">{association.project}</span></span>}
-      {association.tags.map((tag, index) => <Action key={`${tag}:${index}`} className="chip" act="tag" value={tag} title={t('Show only #{tag}', { tag })}>#{tag}</Action>)}
+      {association.tags.map((tag, index) => filterTags
+        ? <Action key={`${tag}:${index}`} className="chip" act="tag" value={tag} title={t('Show only #{tag}', { tag })}>#{tag}</Action>
+        : <span key={`${tag}:${index}`} className="chip">#{tag}</span>)}
     </div>}
     <div className="meta task-audit"><span>{ageOf(audit.createdAt, now, language)}</span>
       {audit.fromAgent && <span title={t('Added through the agent inbox')}>{t('from an agent')}</span>}</div>
@@ -117,16 +119,19 @@ function TaskOperation({ state, task, model }: { state: UiState; task: Todo; mod
 export function TaskCard({ state, task, now }: { state: UiState; task: Todo; now: number }) {
   const t = translator(state.prefs.language)
   const model = taskCardModel(state, task)
+  const inReviewQueue = state.screen === 'review-queue'
+  const listId = listOf(task)
+  const listTitle = inReviewQueue ? state.prefs.lists.find(list => list.id === listId)?.title ?? listId : undefined
   return <li className={model.className} data-id={task.id}>
     <header className="record-toolbar">{model.showDoneControl && <Tool act="done" task={task.id} name={task.done ? 'undo' : 'check'} label={t(task.done ? 'Reopen "{title}"' : 'Mark done "{title}"', { title: model.title })} />}
       <div className="record-actions"><TaskCommands task={task} state={state} model={model} /><div className="anchor record-menu"><Tool act="menu" popup="menu" task={task.id} name="more" label={t('Actions for "{title}"', { title: model.title })} aria-expanded={model.action?.kind === 'menu'} aria-haspopup="menu" />
       {model.action?.kind === 'menu' && <Menu className="row-popover">{model.menu.map(item => <Action key={item.id} className={'menu-item' + (item.id === 'delete' ? ' danger' : '')} role="menuitem" act={item.id} task={task.id}><Glyph name={item.icon} className="lead" /><span className="grow">{t(item.label)}</span></Action>)}</Menu>}</div>
-      {!model.archived && <span className="grip" draggable role="button" tabIndex={0} data-drag={task.id} title={t('Drag to re-order (or focus and press ↑ ↓)')} aria-label={t('Re-order "{title}": drag, or press the up and down arrow keys', { title: model.title })}><Glyph name="grip" /></span>}</div>
+      {!model.archived && !inReviewQueue && <span className="grip" draggable role="button" tabIndex={0} data-drag={task.id} title={t('Drag to re-order (or focus and press ↑ ↓)')} aria-label={t('Re-order "{title}": drag, or press the up and down arrow keys', { title: model.title })}><Glyph name="grip" /></span>}</div>
     </header><div className="record-body"><Markup className={'md' + (model.folded ? ' folded' : '')} html={renderMarkdown(task.text, { boxId: task.id, readOnly: model.archived })} body editTask={model.archived ? undefined : task.id} />
       {isLong(task.text) && <Action className="text-button fold-toggle" act="fold" task={task.id}>{t(model.folded ? 'Show more' : 'Show less')}</Action>}</div>
-    <section className="record-facts"><Deadline task={task} now={now} language={state.prefs.language} /><Binding state={state} task={task} /><Markup html={launchLine(state, task)} />
+    <section className="record-facts">{listTitle && <div className="meta" data-source-list={listId}>{t('List: {title}', { title: listTitle })}</div>}<Deadline task={task} now={now} language={state.prefs.language} /><Binding state={state} task={task} /><Markup html={launchLine(state, task)} />
       {model.review && task.acceptance && <details className="acceptance-summary"><summary>{t('Acceptance criteria')}</summary><Markup className="md" html={renderMarkdown(task.acceptance, { readOnly: true })} body /></details>}
-      <Metadata details={model.details} now={now} language={state.prefs.language} /></section>
+      <Metadata details={model.details} now={now} language={state.prefs.language} filterTags={!inReviewQueue} /></section>
     {(model.action?.kind === 'move' || model.action?.kind === 'delete') && <TaskOperation state={state} task={task} model={model} />}
   </li>
 }
