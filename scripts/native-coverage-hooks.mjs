@@ -11,21 +11,34 @@ const { parseAstAsync, transformWithOxc } = await import(pathToFileURL(createReq
 let files = new Set()
 let sdk = {}
 let output
+let coverageBuild
 export function initialize(data) {
   files = new Set(data.files)
   sdk = data.sdk
   output = data.output
+  coverageBuild = data.coverageBuild
+}
+
+function runtimeAst(ast) {
+  return JSON.stringify(ast, (key, value) =>
+    ['start', 'end', 'loc', 'raw', 'shorthand'].includes(key) ? undefined : value)
 }
 
 export async function transformNativeForCoverage(original, file, loadedCode) {
   const transformed = await transformWithOxc(original, file, { sourcemap: true, target: 'esnext',
-    tsconfig: { compilerOptions: { useDefineForClassFields: false } } })
-  const runtimeAst = ast => JSON.stringify(ast, (key, value) =>
-    ['start', 'end', 'loc', 'raw', 'shorthand'].includes(key) ? undefined : value)
-  // The SDK map loses columns; execute mapped code only after proving the same runtime AST.
+    tsconfig: false, assumptions: { setPublicClassFields: true },
+    typescript: { removeClassFieldsWithoutInitializer: false } })
   assert.equal(runtimeAst(await parseAstAsync(transformed.code)), runtimeAst(await parseAstAsync(loadedCode)),
     `Coverage compilation changes runtime AST: ${file}`)
   return transformed
+}
+
+export async function resolve(specifier, context, nextResolve) {
+  const resolved = await nextResolve(specifier, context)
+  if (!coverageBuild || !resolved.url.startsWith('file:')) return resolved
+  const relative = path.relative(path.resolve('.scratch/react-render'), fileURLToPath(resolved.url))
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return resolved
+  return { ...resolved, url: pathToFileURL(path.join(coverageBuild, 'react-render', relative)).href }
 }
 
 export async function load(url, context, nextLoad) {

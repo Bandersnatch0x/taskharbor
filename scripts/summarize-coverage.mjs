@@ -3,52 +3,149 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { build, parseAstAsync, transformWithOxc } from 'vite'
+import { parseAstAsync, transformWithOxc } from 'vite'
 import { convert } from 'ast-v8-to-istanbul'
 import v8Coverage from '@bcoe/v8-coverage'
 import istanbul from 'istanbul-lib-coverage'
+import { SourceMap } from 'node:module'
+import { TraceMap, allGeneratedPositionsFor, GREATEST_LOWER_BOUND } from '@jridgewell/trace-mapping'
 
 const sha = text => createHash('sha256').update(text).digest('hex')
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 
-export async function mergeSourceCoverage(scripts, sources) {
-  const merged = istanbul.createCoverageMap({})
-  const branches = new Map()
-  const branchKey = branch => JSON.stringify([branch.type, branch.loc.start, branch.locations.length])
-  const add = data => {
-    for (const [name, coverage] of Object.entries(data)) {
-      if (!sources.has(name)) continue
-      if (!branches.has(name)) {
-        const canonical = new Map()
-        for (const branch of Object.values(coverage.branchMap)) {
-          const key = branchKey(branch)
-          assert.ok(!canonical.has(key), `Ambiguous source branch: ${name} ${key}`)
-          canonical.set(key, branch)
+function lineStarts(code) {
+  const starts = [0]
+  for (let index = 0; index < code.length; index++) if (code[index] === '\n') starts.push(index + 1)
+  return starts
+}
+
+function sourceProbes(ast) {
+  const probes = new Set()
+  const defaultArguments = new Set()
+  const blockEntries = new Map()
+  const visit = node => {
+    if (!node || typeof node !== 'object') return
+    if (node.type === 'AssignmentPattern') defaultArguments.add(node.right.start)
+    if (node.type && Number.isInteger(node.start) && node.type !== 'Program') {
+      probes.add(node.start)
+      if (node.type === 'BlockStatement') {
+        probes.add(node.start + 1)
+        if (node.body.length) {
+          blockEntries.set(node.start, node.body[0].start)
+          blockEntries.set(node.start + 1, node.body[0].start)
         }
-        branches.set(name, canonical)
       }
-      for (const [id, branch] of Object.entries(coverage.branchMap)) {
-        const canonical = branches.get(name).get(branchKey(branch))
-        assert.ok(canonical, `Execution branch absent from source baseline: ${name} ${branchKey(branch)}`)
-        // Different compilers can omit end columns; source type/start/arity identify the same branch.
-        coverage.branchMap[id] = canonical
-      }
-      merged.addFileCoverage(coverage)
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit)
+      else if (value && typeof value === 'object') visit(value)
     }
   }
+  visit(ast)
+  return { probes: [...probes].sort((left, right) => left - right), defaultArguments, blockEntries }
+}
+
+function executionRanges(script) {
+  const coverage = v8Coverage.mergeScriptCovs(script.samples)
+  const ranges = coverage.functions.flatMap(fn => fn.ranges)
+    .sort((left, right) => (left.endOffset - left.startOffset) - (right.endOffset - right.startOffset))
+  for (const range of ranges) {
+    assert.ok(range.startOffset >= 0 && range.endOffset >= range.startOffset && range.endOffset <= script.code.length,
+      'V8 range outside executed source')
+  }
+  return ranges
+}
+
+function projectedRanges(script, source, compiled, probes, defaultArguments, blockEntries) {
+  const trace = script.sourceMap && new TraceMap(script.sourceMap)
+  const mappedSource = trace?.resolvedSources.find(name =>
+    (name.startsWith('file:') ? fileURLToPath(name) : path.resolve(name)) === source)
+  if (trace && !mappedSource) return null
+  const sourceMap = new SourceMap(compiled.map)
+  const starts = lineStarts(compiled.code), generated = lineStarts(script.code)
+  const ranges = executionRanges(script)
+  return probes.map((startOffset, index) => {
+    const probe = blockEntries.get(startOffset) ?? startOffset
+    const line = starts.findLastIndex(start => start <= probe)
+    const original = sourceMap.findEntry(line, probe - starts[line])
+    assert.ok(Number.isInteger(original.originalLine), `Missing source probe mapping: ${source}:${startOffset}`)
+    const positions = trace ? allGeneratedPositionsFor(trace, { source: mappedSource,
+      line: original.originalLine + 1, column: original.originalColumn, bias: GREATEST_LOWER_BOUND })
+      : [{ line: original.originalLine + 1, column: original.originalColumn }]
+    const count = Math.max(0, ...positions.map(position => {
+      const offset = generated[position.line - 1] + position.column
+      const range = ranges.find(range => range.startOffset <= offset && offset < range.endOffset)
+      // V8 可能把默认参数并入函数范围；无独立范围时保守记零，不继承函数命中。
+      if (defaultArguments.has(startOffset) && range?.startOffset !== offset) return 0
+      return range?.count || 0
+    }))
+    return { startOffset, endOffset: probes[index + 1] ?? compiled.code.length, count }
+  })
+}
+
+export function sourceCoveragePassed(totals) {
+  return ['lines', 'branches'].every(key => {
+    const metric = totals?.[key]
+    return metric && Number.isInteger(metric.total) && metric.total > 0
+      && Number.isInteger(metric.covered) && metric.covered >= 0 && metric.covered <= metric.total
+      && typeof metric.pct === 'number' && Number.isFinite(metric.pct) && metric.pct >= 80 && metric.pct <= 100
+      && metric.covered / metric.total >= 0.8
+  })
+}
+
+function validatedCoverage(coverage, reportUncertainBranch) {
+  const branches = Object.fromEntries(Object.entries(coverage.b).map(([id, counts]) => {
+    const branch = coverage.branchMap[id]
+    return [id, counts.map((count, index) => {
+      assert.ok(Number.isInteger(count), `Invalid branch hit: ${coverage.path}:${id}`)
+      if (count >= 0) return count
+      const location = branch.locations[index]
+      assert.ok(branch.type === 'if' && index === 1 && location.start.line === undefined,
+        `Negative explicit branch hit: ${coverage.path}:${id}`)
+      reportUncertainBranch?.({ path: coverage.path, line: branch.line, branch: id,
+        derivedCount: count, count: 0, reason: 'Projected counts cannot infer an implicit else; conservatively unhit' })
+      return 0
+    })]
+  }))
+  for (const count of [...Object.values(coverage.s), ...Object.values(coverage.f)]) {
+    assert.ok(Number.isInteger(count) && count >= 0, `Invalid execution hit: ${coverage.path}`)
+  }
+  return { ...coverage, b: branches }
+}
+
+export async function mergeSourceCoverage(scripts, sources, reportUncertainBranch) {
+  for (const script of scripts) {
+    if (!script.sourceMap) continue
+    const trace = new TraceMap(script.sourceMap)
+    assert.equal(trace.sourcesContent?.length, trace.sources.length, 'Missing sourcesContent')
+    for (const [index, name] of trace.resolvedSources.entries()) {
+      const file = name.startsWith('file:') ? fileURLToPath(name) : path.resolve(name)
+      if (sources.has(file)) assert.equal(trace.sourcesContent[index], sources.get(file), `Mapped source drift: ${file}`)
+    }
+  }
+  const merged = istanbul.createCoverageMap({})
   for (const [name, original] of sources) {
-    const transformed = await transformWithOxc(original, name, { sourcemap: true, target: 'esnext',
+    const compiled = await transformWithOxc(original, name, { sourcemap: true, target: 'esnext',
       tsconfig: { compilerOptions: { useDefineForClassFields: false } } })
-    add(await convert({ ast: parseAstAsync(transformed.code), code: transformed.code, sourceMap: transformed.map,
-      coverage: { url: pathToFileURL(name).href, functions: [{ functionName: '', isBlockCoverage: true,
-        ranges: [{ startOffset: 0, endOffset: transformed.code.length, count: 0 }] }] } }))
+    const ast = await parseAstAsync(compiled.code)
+    const { probes, defaultArguments, blockEntries } = sourceProbes(ast)
+    const add = async ranges => {
+      const data = await convert({ ast: structuredClone(ast), code: compiled.code, sourceMap: compiled.map,
+        coverage: { url: pathToFileURL(name).href, functions: [{ functionName: '', isBlockCoverage: true,
+          ranges: [{ startOffset: 0, endOffset: compiled.code.length, count: 0 }, ...ranges] }] } })
+      for (const coverage of Object.values(data)) {
+        merged.addFileCoverage(validatedCoverage(coverage, reportUncertainBranch))
+      }
+    }
+    await add([])
     if (!merged.files().includes(name)) {
       merged.addFileCoverage({ path: name, statementMap: {}, fnMap: {}, branchMap: {}, s: {}, f: {}, b: {} })
     }
-  }
-  for (const script of scripts) {
-    add(await convert({ ...script, ast: parseAstAsync(script.code),
-      coverage: v8Coverage.mergeScriptCovs(script.samples) }))
+    for (const script of scripts) {
+      if (!script.sourceMap && fileURLToPath(script.samples[0].url) !== name) continue
+      const ranges = projectedRanges(script, name, compiled, probes, defaultArguments, blockEntries)
+      if (ranges) await add(ranges)
+    }
   }
   assert.equal(merged.files().length, sources.size, 'Incomplete source denominator')
   return merged
@@ -77,28 +174,22 @@ async function main() {
     map.sourceRoot = ''
     return map
   }
+  const coverageBuild = path.join(output, 'coverage-build')
+  const proof = await json(path.join(coverageBuild, 'proof.json'))
+  assert.equal(proof.matched, true, 'Unverified release inputs')
   const generated = new Map()
   const mappedBuilds = []
-  const inspect = async (built, folder) => {
-    for (const result of [built].flat()) for (const chunk of result.output) {
-      if (chunk.type !== 'chunk') continue
-      const file = path.resolve(folder, chunk.fileName)
-      const actual = await readFile(file, 'utf8')
-      assert.equal(chunk.code, actual, `Mapped build differs from executed input: ${file}`)
-      assert.ok(chunk.map, `Missing source map: ${file}`)
-      const sourceMap = normalizeMap(chunk.map.toString(), file)
-      generated.set(file, { code: actual, sourceMap })
-      await writeFile(path.join(output, chunk.fileName + '.map'), chunk.map.toString())
-      mappedBuilds.push({ path: path.relative(root, file).replaceAll('\\', '/'), sha256: sha(actual) })
-    }
+  for (const [relative, digest] of Object.entries(proof.generated)) {
+    const file = path.join(coverageBuild, relative)
+    assert.equal(sha(await readFile(file)), digest, `Coverage build drift: ${file}`)
+    if (!relative.endsWith('.js') || path.basename(relative).startsWith('rolldown-runtime-')) continue
+    const code = await readFile(file, 'utf8')
+    const rawMap = await json(file + '.map')
+    assert.equal(rawMap.sources.length, rawMap.sourcesContent?.length, `Missing sourcesContent: ${file}`)
+    const sourceMap = normalizeMap(rawMap, file)
+    generated.set(file, { code, sourceMap })
+    mappedBuilds.push({ path: path.relative(root, file).replaceAll('\\', '/'), sha256: sha(code) })
   }
-  await inspect(await build({ logLevel: 'error', build: { write: false, sourcemap: 'hidden' } }), 'panel/build')
-  await inspect(await build({ configFile: false, logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    build: { write: false, sourcemap: 'hidden', outDir: '.scratch/react-render', emptyOutDir: true,
-      rolldownOptions: { platform: 'node', external: [/^node:/, 'stream', 'util', 'crypto', 'async_hooks'] },
-      lib: { entry: { 'dialog-markup': 'src/ui/dialog-markup.tsx', 'view-markup': 'src/ui/view-markup.tsx' },
-        formats: ['es'], fileName: (_format, name) => `${name}.js` } } }), '.scratch/react-render')
   const scripts = new Map()
   const add = (key, coverage, code, sourceMap, file) => {
     for (const fn of coverage.functions) for (const range of fn.ranges) {
@@ -145,7 +236,7 @@ async function main() {
     const record = await json(path.join(browser, name))
     for (const coverage of record.result) {
       const relative = decodeURIComponent(new URL(coverage.url).pathname).slice(1)
-      const file = path.resolve(relative)
+      const file = relative === 'panel/build/app.js' ? path.join(coverageBuild, 'app.js') : path.resolve(relative)
       if (!sources.has(file) && !generated.has(file)) continue
       const code = await readFile(path.join(browser, relative), 'utf8')
       if (generated.has(file)) assert.equal(code, generated.get(file).code, `Browser execution drift: ${file}`)
@@ -153,17 +244,19 @@ async function main() {
     }
   }
   assert.ok([...scripts.keys()].some(key => key.startsWith('native:')), 'Missing native data')
-  assert.ok([...scripts.keys()].some(key => key.endsWith(path.resolve('panel/build/app.js'))), 'Missing bundle data')
+  assert.ok([...scripts.keys()].some(key => key.endsWith(path.join(coverageBuild, 'app.js'))), 'Missing bundle data')
   await writeFile(path.join(output, 'execution-pairs.json'), JSON.stringify([...executionPairs.values()], null, 2) + '\n')
-  const merged = await mergeSourceCoverage([...scripts.values()], sources)
+  const uncertainBranches = []
+  const merged = await mergeSourceCoverage([...scripts.values()], sources,
+    detail => uncertainBranches.push({ ...detail, path: path.relative(root, detail.path).replaceAll('\\', '/') }))
   const totals = merged.getCoverageSummary().toJSON()
   const files = merged.files().sort().map(file => ({
     path: path.relative(root, file).replaceAll('\\', '/'), ...merged.fileCoverageFor(file).toSummary().toJSON(),
     uncoveredLines: Object.entries(merged.fileCoverageFor(file).getLineCoverage()).filter(([, count]) => !count).map(([line]) => Number(line)),
   }))
-  const report = { method: 'AST-aware V8/source-map conversion; zero baseline includes all production files',
-    sourceFiles: sources.size, generatedContexts: scripts.size, mappedBuilds, ...totals,
-    threshold: 80, passed: totals.lines.pct >= 80 && totals.branches.pct >= 80, files }
+  const report = { method: 'Fixed source AST denominator; sourcemap-projected execution V8 hits; zero baseline includes all production files',
+    sourceFiles: sources.size, generatedContexts: scripts.size, mappedBuilds, uncertainBranches, ...totals,
+    threshold: 80, passed: sourceCoveragePassed(totals), files }
   await writeFile(path.join(output, 'source-coverage.json'), JSON.stringify(merged.toJSON()) + '\n')
   await writeFile(path.join(output, 'coverage-summary.json'), JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify({ sourceFiles: report.sourceFiles, lines: report.lines, branches: report.branches, passed: report.passed }))

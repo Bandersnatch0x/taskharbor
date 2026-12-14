@@ -76,7 +76,8 @@ class CoveredPage:
 
 
 class BrowserCoverage:
-    def __init__(self, output):
+    def __init__(self, output, build=None):
+        self.build = build
         self.output = output
         self.output.mkdir()
         self.sessions = []
@@ -94,7 +95,7 @@ class BrowserCoverage:
         for url, (_, source) in files.items():
             if not (url.startswith('/src/') or url == BUNDLE_URL) or url in self.sources:
                 continue
-            path = ROOT / url.lstrip('/')
+            path = self.build / 'app.js' if self.build and url == BUNDLE_URL else ROOT / url.lstrip('/')
             original = path.read_bytes().decode('utf-8')
             if url == BUNDLE_URL and original != source:
                 raise ValueError('Served bundle differs from the built bundle')
@@ -104,17 +105,10 @@ class BrowserCoverage:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.encode('utf-8'))
         session = page.context.new_cdp_session(page)
-        verified = self.verified_scripts[session] = set()
-
-        def parsed_script(event):
-            url = script_url(event['url'])
-            if url in self.sources:
-                verified_script_source(session, event['scriptId'], url, self.sources[url][0])
-                verified.add(event['scriptId'])
-                if url == BUNDLE_URL:
-                    self.bundle_loaded = True
-
-        session.on('Debugger.scriptParsed', parsed_script)
+        self.verified_scripts[session] = set()
+        # capture() verifies every executed script against its mapped source, so no
+        # scriptParsed handler: that callback raced the page and asked for source of
+        # scripts the debugger had already dropped ("No script for id").
         session.send('Debugger.enable')
         session.send('Profiler.enable')
         session.send('Profiler.startPreciseCoverage', {'callCount': True, 'detailed': True})
@@ -167,7 +161,7 @@ class BrowserCoverage:
                 'observedFunctions': {'hit': sum(functions.values()), 'total': len(functions)},
             }
             if url == BUNDLE_URL:
-                bundle = {**record, 'sourceMapping': 'unmapped generated bundle; not TS/TSX coverage'}
+                bundle = {**record, 'sourceMapping': 'coverage-build/app.js.map; source-level metrics in mergedCoverage'}
             else:
                 files.append(record)
         return {
@@ -183,22 +177,24 @@ class BrowserCoverage:
 def production_files():
     return sorted(path for path in (ROOT / 'src').rglob('*')
                   if path.suffix in ('.ts', '.tsx')
-                  and not path.name.endswith(('.test.ts', '.test.tsx', '.d.ts'))
-                  and path.name != 'snapshot-fixture.ts')
+                  and not path.name.endswith(('.test.ts', '.test.tsx')))
 
 
-def input_fingerprints(sources, tests):
+def input_fingerprints(sources, tests, build=None):
     build_inputs = json.loads((ROOT / 'panel/build/inputs.json').read_text(encoding='utf-8'))
     paths = {*sources, *(Path(path) for path in tests), *(ROOT / name for name in build_inputs),
              *(ROOT / '.scratch/react-render').rglob('*.js'),
              *(ROOT / name for name in ['scripts/check-panel-targets.py', 'scripts/collect-coverage.py',
                                        'scripts/capture-native-coverage.mjs', 'scripts/native-coverage-hooks.mjs',
-                                       'scripts/summarize-coverage.mjs',
+                                       'scripts/summarize-coverage.mjs', 'scripts/build-coverage.mjs',
+                                       'scripts/test-build-coverage.mjs',
                                        'scripts/test-coverage-summary.mjs', 'package-lock.json',
                                        'package.json', 'panel/index.html', 'panel/panel.css',
                                        'panel/build/inputs.json', 'panel/build/app.js', 'panel/build/controls.css',
                                        'panel/fonts/Geist-Variable.woff2',
                                        '.scratch/react-render/dialog-markup.js', '.scratch/react-render/view-markup.js'])}
+    if build:
+        paths.update(path for path in build.rglob('*') if path.is_file())
     hashes = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
               for path in sorted(paths)}
     if any(hashes[name] != digest for name, digest in build_inputs.items()):
@@ -224,10 +220,16 @@ def main():
     write_json(output / 'sources.json', fingerprints)
     tests = sorted(str(path) for path in (ROOT / 'src').rglob('*.test.ts'))
     write_json(output / 'tests.json', {str(Path(path).relative_to(ROOT)): hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in tests})
-    input_hashes = input_fingerprints(sources, tests)
+    build = output / 'coverage-build'
+    with (output / 'build-coverage.log').open('w', encoding='utf-8') as log:
+        subprocess.run(['node', 'scripts/build-coverage.mjs', str(build)], cwd=ROOT,
+                       stdout=log, stderr=subprocess.STDOUT, timeout=120, check=True)
+    proof = json.loads((build / 'proof.json').read_text(encoding='utf-8'))
+    input_hashes = input_fingerprints(sources, tests, build)
     write_json(output / 'inputs.json', input_hashes)
     with (output / 'calibration.log').open('w', encoding='utf-8') as log:
-        subprocess.run(['node', '--test', '--test-timeout=60000', 'scripts/test-coverage-summary.mjs'],
+        subprocess.run(['node', '--test', '--test-timeout=60000', 'scripts/test-coverage-summary.mjs',
+                        'scripts/test-build-coverage.mjs'],
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=60, check=True)
     command = ['node', '--enable-source-maps', '--import', args.register,
                '--import', (ROOT / 'scripts/capture-native-coverage.mjs').as_uri(),
@@ -260,6 +262,7 @@ def main():
     write_json(output / 'sdk-execution.json', sdk_execution)
     print(f'SDK baseline exit 0; {len(sdk_execution)} actual execution counterparts', flush=True)
     environment['TASKHARBOR_COVERAGE_SDK_BASELINE'] = '0'
+    environment['TASKHARBOR_COVERAGE_BUILD'] = str(build)
     with (output / 'native.log').open('w', encoding='utf-8') as log:
         native_result = subprocess.run(command, cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=NATIVE_COVERAGE_TIMEOUT_SECONDS, check=False)
     loaded = set()
@@ -275,11 +278,12 @@ def main():
     print(f'Native exit {native_result.returncode}; {len(loaded)} production modules observed', flush=True)
     with (output / 'browser.log').open('w', encoding='utf-8') as log:
         browser_result = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--browser-output', str(output / 'browser')],
-                                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=180, check=False)
+                                        cwd=ROOT, env={**os.environ, 'TASKHARBOR_COVERAGE_BUILD': str(build)},
+                                        stdout=log, stderr=subprocess.STDOUT, timeout=360, check=False)
     browser = json.loads((output / 'browser' / 'summary.json').read_text(encoding='utf-8'))
     browser_loaded = {entry['path'] for entry in browser['files']}
     if (not browser['bundleLoaded'] or not browser['bundle'] or browser['samples'] < 2
-            or browser['bundle']['generatedSha256'] != input_hashes['panel/build/app.js']):
+            or browser['bundle']['generatedSha256'] != proof['generated']['app.js']):
         raise RuntimeError('Built panel bundle or navigation coverage is missing')
     with (output / 'source-summary.log').open('w', encoding='utf-8') as log:
         source_result = subprocess.run(['node', 'scripts/summarize-coverage.mjs', str(output)], cwd=ROOT,
@@ -288,16 +292,21 @@ def main():
     changed = changed_inputs(input_hashes)
     report = {
         'run': run, 'productionFiles': list(fingerprints),
+        'releaseInputProof': {'matched': proof['matched'], 'inputCount': proof['inputCount'],
+                              'path': 'coverage-build/proof.json'},
         'sourceStable': not changed, 'changedDuringCollection': changed,
         'environment': {'node': subprocess.check_output(['node', '--version'], text=True).strip(), 'python': sys.version, 'register': args.register},
         'native': {'exitCode': native_result.returncode, 'loaded': sorted(loaded), 'unloaded': sorted(fingerprints.keys() - loaded), 'sourceMapping': 'Oxc execution map; runtime AST equals SDK output; Inspector bytes verified'},
-        'browser': {**browser, 'exitCode': browser_result.returncode, 'unloaded': sorted(fingerprints.keys() - browser_loaded), 'sourceMapping': 'UTF-16 position verified'},
+        'browser': {**browser, 'exitCode': browser_result.returncode,
+                    'sourceMapping': 'verified non-minified execution bytes and sourcesContent; app.js.map'},
+        'passed': bool(merged and merged['passed'] and not changed and browser['complete']
+                       and not native_result.returncode and not browser_result.returncode),
         'mergedCoverage': merged,
         'sourceSummary': {'exitCode': source_result.returncode, 'log': 'source-summary.log'},
         'sdkBaseline': {'exitCode': sdk_result.returncode, 'executionCounterparts': len(sdk_execution)},
         'limitations': ['Span metrics include comments and punctuation; they are not line, statement or branch coverage.',
                         'Function entries are those observed by V8, not a static inventory.',
-                        'Source metrics use AST-remapped V8 data and include zero baselines for all production files.',
+                        'Source metrics use sourcemap-remapped V8 data and include zero baselines for all production files.',
                         'Tests use isolated host substitutes; no real Orca host or independent review.'],
     }
     write_json(output / 'summary.json', report)
@@ -315,7 +324,17 @@ def browser_main(output):
     spec = importlib.util.spec_from_file_location('panel_checks', Path(__file__).with_name('check-panel-targets.py'))
     panel = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(panel)
-    coverage = BrowserCoverage(output)
+    build = Path(os.environ['TASKHARBOR_COVERAGE_BUILD'])
+    original_assets = panel.assets
+
+    def coverage_assets():
+        files = original_assets()
+        for name, mime in [('app.js', 'text/javascript'), ('controls.css', 'text/css')]:
+            files[f'/panel/build/{name}'] = (mime, (build / name).read_bytes().decode('utf-8'))
+        return files
+
+    panel.assets = coverage_assets
+    coverage = BrowserCoverage(output, build)
     try:
         panel.main(coverage)
     finally:

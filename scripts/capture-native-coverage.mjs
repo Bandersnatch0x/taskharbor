@@ -13,8 +13,10 @@ session.connect()
 session.on('Debugger.scriptParsed', ({ params }) => {
   if (!params.url.startsWith('file:')) return
   const name = path.relative(root, fileURLToPath(params.url)).replaceAll('\\', '/')
-  if (!(name.startsWith('src/') || name.startsWith('.scratch/react-render/'))) return
-  if (name.includes('.test.') || name.endsWith('snapshot-fixture.ts')) return
+  const build = process.env.TASKHARBOR_COVERAGE_BUILD
+  const coverageSsr = build && name.startsWith(path.relative(root, path.join(build, 'react-render')).replaceAll('\\', '/') + '/')
+  if (!(name.startsWith('src/') || name.startsWith('.scratch/react-render/') || coverageSsr)) return
+  if (name.includes('.test.')) return
   session.post('Debugger.getScriptSource', { scriptId: params.scriptId }, (error, result) => {
     if (error) throw error
     mkdirSync(output, { recursive: true })
@@ -30,6 +32,7 @@ if (process.env.TASKHARBOR_COVERAGE_SDK_BASELINE !== '1') {
   const sdk = JSON.parse(readFileSync(path.join(parent, 'sdk-execution.json'), 'utf8'))
   register(new URL('./native-coverage-hooks.mjs', import.meta.url), {
     data: { files: Object.keys(sources).map(name => path.resolve(root, name)), sdk,
+      coverageBuild: process.env.TASKHARBOR_COVERAGE_BUILD,
       output: path.join(process.env.NODE_V8_COVERAGE, 'pairs') },
   })
 }

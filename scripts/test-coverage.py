@@ -25,6 +25,8 @@ class CoverageTests(unittest.TestCase):
                 'scripts/capture-native-coverage.mjs': '',
                 'scripts/native-coverage-hooks.mjs': '',
                 'scripts/summarize-coverage.mjs': '',
+                'scripts/build-coverage.mjs': '',
+                'scripts/test-build-coverage.mjs': '',
                 'scripts/test-coverage-summary.mjs': '',
                 'package-lock.json': '{}',
                 'panel/index.html': '', 'panel/panel.css': '',
@@ -95,6 +97,34 @@ class CoverageTests(unittest.TestCase):
             sample = json.loads((output / 'sample-001.json').read_text(encoding='utf-8'))
             self.assertEqual(sample['result'][0]['scriptId'], 'bundle-1')
 
+    def test_browser_loads_isolated_bundle_and_rejects_release_bytes(self):
+        class Session:
+            def on(self, *args):
+                pass
+
+            def send(self, *args):
+                return {}
+
+        class Context:
+            browser = type('Browser', (), {'version': 'fixture'})()
+
+            def new_cdp_session(self, page):
+                return Session()
+
+        page = type('Page', (), {'context': Context()})()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build = root / 'coverage-build'
+            build.mkdir()
+            (build / 'app.js').write_text('const coverage = true', encoding='utf-8')
+            coverage = collector.BrowserCoverage(root / 'browser', build)
+            coverage.attach(page, {collector.BUNDLE_URL: ('text/javascript', 'const coverage = true')})
+            self.assertEqual(coverage.sources[collector.BUNDLE_URL][0], 'const coverage = true')
+            self.assertEqual((root / 'browser/panel/build/app.js').read_text(), 'const coverage = true')
+            wrong = collector.BrowserCoverage(root / 'wrong', build)
+            with self.assertRaisesRegex(ValueError, 'Served bundle differs'):
+                wrong.attach(page, {collector.BUNDLE_URL: ('text/javascript', 'const release = true')})
+
     def test_production_inventory_includes_tsx_and_excludes_nonproduction_files(self):
         (collector.ROOT / '.scratch').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=collector.ROOT / '.scratch') as temporary:
@@ -108,7 +138,8 @@ class CoverageTests(unittest.TestCase):
             with patch.object(collector, 'ROOT', root):
                 self.assertEqual(
                     [path.relative_to(root).as_posix() for path in collector.production_files()],
-                    ['src/core/task.ts', 'src/ui/nested/card.tsx', 'src/ui/panel.tsx'],
+                    ['src/core/snapshot-fixture.ts', 'src/core/task.ts', 'src/ui/nested/card.tsx',
+                     'src/ui/panel.tsx', 'src/ui/render.d.ts'],
                 )
 
     def test_script_url_strips_origin_query_and_fragment(self):
