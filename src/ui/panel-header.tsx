@@ -4,7 +4,7 @@ import { Action, usePanelEvents } from './panel-events.tsx'
 import { Glyph, Tool } from './panel-primitives.tsx'
 import { FilterMenu, ListsMenu, SettingsMenu } from './panel-menus.tsx'
 import { translator } from '../core/i18n.ts'
-import { currentList, MAX_TITLE_LENGTH, taskDataReady, type UiState } from './state.ts'
+import { currentList, MAX_TITLE_LENGTH, showsTaskFilters, taskDataReady, type UiState } from './state.ts'
 import { countsOf, scopedTodos, taskQuery } from './task-query.ts'
 
 function RenameField({ title, label }: { title: string; label: string }) {
@@ -18,7 +18,7 @@ function RenameField({ title, label }: { title: string; label: string }) {
 export function Navigation({ state, now }: { state: UiState; now: number }) {
   const t = translator(state.prefs.language)
   const ready = taskDataReady(state)
-  const taskFilters = state.screen === 'tasks' || state.screen === 'calendar'
+  const taskFilters = showsTaskFilters(state.screen)
   const loadFailed = state.todoLoad.status === 'error' || state.prefsLoad.status === 'error'
   const counts = ready ? countsOf(scopedTodos(state), now) : { open: 0, done: 0, archived: 0, urgent: 0, overdue: 0, dueSoon: 0 }
   const title = currentList(state.prefs).title

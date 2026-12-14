@@ -107,6 +107,10 @@ export function taskDataReady(state: Pick<UiState, 'todoLoad' | 'prefsLoad'>): b
   return state.todoLoad.status === 'ready' && state.prefsLoad.status === 'ready'
 }
 
+export function showsTaskFilters(screen: UiState['screen']): boolean {
+  return screen === 'tasks' || screen === 'calendar'
+}
+
 export function addUndoPending(pending: readonly string[], token: string): string[] {
   return pending.includes(token) ? [...pending] : [...pending, token]
 }

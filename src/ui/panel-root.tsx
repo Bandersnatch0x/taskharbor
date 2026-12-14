@@ -9,7 +9,7 @@ import { Glyph } from './panel-primitives.tsx'
 import { PanelEventProvider, usePanelEvents, type PanelEvents } from './panel-events.tsx'
 import { DialogView, dialogModel } from './task-dialog.tsx'
 import { effectiveLanguage, translator } from '../core/i18n.ts'
-import { taskDataReady, type UiState } from './state.ts'
+import { showsTaskFilters, taskDataReady, type UiState } from './state.ts'
 
 interface PanelProps {
   host: HTMLElement
@@ -59,7 +59,7 @@ function Panel({ host, state, events, kinds, dismiss, closed, importFile }: Pane
   const notice = <div id="toast"><Notice state={state} /></div>
   return <PanelEventProvider value={events}><Surface><div id="app">
     <div id="header"><Navigation state={state} now={now} /></div><div id="composer" />
-    <div className="toolbar" id="toolbar" hidden={state.screen === 'review' || state.screen === 'review-queue' || !state.searching}><label className="search"><Glyph name="search" />
+    <div className="toolbar" id="toolbar" hidden={!showsTaskFilters(state.screen) || !state.searching}><label className="search"><Glyph name="search" />
       <input id="search" type="search" placeholder={t('Search to-dos')} aria-label={t('Search to-dos')} data-input="search" autoComplete="off" spellCheck={false} value={state.search}
         onChange={event => events.input(event.currentTarget)} />
       <button id="search-clear" type="button" data-act="search-clear" aria-label={t('Clear search')} hidden={!state.search} onClick={event => events.action('search-clear', event.currentTarget)}><Glyph name="close" /></button>

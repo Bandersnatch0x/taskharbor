@@ -102,7 +102,11 @@ export function filteredTodos(state: ScopeState & { search: string }, now: numbe
 
 export function visibleTodos(state: ScopeState & Pick<UiState, 'search' | 'screen' | 'calendar'>, now: number): Todo[] {
   if (state.screen === 'review') return []
-  if (state.screen === 'review-queue') return state.todos.filter(pendingReview)
+  if (state.screen === 'review-queue') {
+    const countsById = new Map<string, number>()
+    for (const todo of state.todos) countsById.set(todo.id, (countsById.get(todo.id) ?? 0) + 1)
+    return state.todos.filter(todo => countsById.get(todo.id) === 1 && pendingReview(todo))
+  }
   const todos = filteredTodos(state, now)
   if (state.screen === 'tasks') return todos
   const selected = state.calendar.undated ? undefined : state.calendar.day

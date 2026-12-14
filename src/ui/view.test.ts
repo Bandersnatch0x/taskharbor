@@ -86,14 +86,15 @@ test('task counts remain unknown until both snapshots are ready in every render 
   assert.ok(summary(stateOf(), NOW).includes('class="count">0</span>'))
 })
 
-test('pending review collects actionable turns across lists and shows each card source', () => {
+test('pending review collects unique actionable turns across lists and shows each card source', () => {
   const first: Todo = { id: 'first-turn', text: 'Reconcile the first ledger', done: false, createdAt: 1,
     completionPolicy: 'review_required', agent: { terminalId: 'term_1', title: 'Agent', sentAt: 7, startedAt: 20,
       state: 'done', outcome: 'success', outcomeAt: 30, settled: true, review: { status: 'pending', at: 30 } } }
   const second = { ...first, id: 'second-turn', text: 'Reconcile the second ledger', list: 'second' }
   const state = stateOf({ screen: 'review-queue', search: 'unmatched', prefs: { ...DEFAULT_PREFS, language: 'en',
     lists: [...DEFAULT_PREFS.lists, { id: 'second', title: 'Second ledger' }], view: 'done', scope: 'current' },
-    todos: [first, second, { ...first, id: 'completed-turn', done: true },
+    todos: [first, second, { ...first, id: 'completed-turn', done: true, list: 'second' },
+      { ...first, id: 'completed-turn', text: 'Pending turn with an ID shared by a completed task' },
       { ...first, id: 'archived-turn', archivedAt: 32 },
       { ...first, id: 'stale-turn', agent: { ...first.agent!, review: { status: 'pending', at: 29 } } },
       { ...first, id: 'unsettled-turn', agent: { ...first.agent!, settled: false } }] })
