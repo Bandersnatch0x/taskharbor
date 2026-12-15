@@ -4,7 +4,7 @@
 <p align="center"><strong>把任务放回正确的工作区，把 Agent 结果交给人验收。</strong></p>
 <p align="center">Orca 本地任务插件 · 中文 / English · MIT</p>
 <p align="center">
-  <img alt="TaskHarbor v0.0.4 preview" src="https://img.shields.io/badge/version-v0.0.4--preview-365f50?style=flat-square" />
+  <img alt="TaskHarbor v0.0.5-preview" src="https://img.shields.io/badge/version-v0.0.5--preview-365f50?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-365f50?style=flat-square" /></a>
   <a href="docs/README.md"><img alt="Documentation" src="https://img.shields.io/badge/docs-guide-365f50?style=flat-square" /></a>
 </p>
@@ -13,7 +13,7 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ![TaskHarbor 任务与人工验收](assets/taskharbor-panel.png)
 
-> **0.0.4 已发布。** 插件索引与部分真实宿主验收项仍在跟进，未通过项见[宿主验收](docs/HOST-ACCEPTANCE.md)。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
+> **0.0.5 已发布。** 插件索引与部分真实宿主验收项仍在跟进，详见[宿主验收](docs/HOST-ACCEPTANCE.md)。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
 
 ## 功能
 
@@ -23,6 +23,8 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 | 绑定和执行 | 绑定 Project 与 Workspace，核对主机、目录和提示词后启动新 Agent 对话 |
 | 提醒和验收 | 提前与到期提醒、稍后提醒、免打扰；Agent 结束、等待验收和任务完成分别记录 |
 | 回顾和恢复 | 月历、活动日报/周报、Markdown 与 JSON 导出、备份、导入和失败恢复 |
+
+从 Orca 命令面板可直达今天到期的任务、待验收队列和回顾。重复旧任务 ID 阻止普通完整备份时，可保存救援备份，并在空台账中确认恢复。
 
 底部状态栏显示 **TaskHarbor**：空列表显示 Ready，开放任务显示计数；待验收、紧急、临近期限、逾期有文字提示。读取失败显示 Unavailable。点击打开任务面板。
 

@@ -1,6 +1,6 @@
 {
   "docs/ORCA-UI-SOURCE.md": "b9a85f73fe0c3e6101daf151f73b0212dc86e9c79bffc2c25b62c43a2d0b5ee0",
-  "package-lock.json": "ab63c1e8a70d9b7474b5fd2a0a9806dff3af32276c9fec6f9d4e9fa02e6947c8",
+  "package-lock.json": "f5dd1c1676e0bbca22e607f8564b4523f44a0562b931ac6950faedf140729cfd",
   "scripts/build-panel.mjs": "00a11ce4cac7d2d267b7a14935c536fd7f037d5f3c2eef039bbb1a0748db88a0",
   "src/core/activity.ts": "4c4344230212777be21112138cebc48f4884986c7b3da5c89c2d2d68b7e99b1c",
   "src/core/backup.ts": "537ef1351410fa3eab8b90d433ea79d187a93167b855dd22d7ef5c881faf1aee",
