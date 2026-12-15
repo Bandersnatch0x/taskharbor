@@ -6,6 +6,7 @@
 
 ```powershell
 npm ci --ignore-scripts
+orca plugin types .
 python -B scripts/verify-project.py
 ```
 

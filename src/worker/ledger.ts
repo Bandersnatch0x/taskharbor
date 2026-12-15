@@ -20,7 +20,7 @@ import { reviewSnapshot } from '../core/review.ts'
 import { durableWrites, WRITE_JOURNAL_KEY } from './writes.ts'
 import { backupHistory, DOWNLOAD_CHUNK_UNITS, DuplicateBackupIds, fullBackup, MAX_TRANSFER_BYTES, mergeHistory } from '../core/backup.ts'
 import { parseRescueBackup, rescueContents, summarizeRescue } from '../core/rescue-backup.ts'
-import { transferBuffers } from './transfers.ts'
+import { checkBackupDownloadSize, transferBuffers } from './transfers.ts'
 import { LAUNCHES_KEY, parseLaunchJournal, type StoredLaunch } from '../core/launch-journal.ts'
 
 interface TodoExtras {
@@ -241,8 +241,10 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
           return { ok: true, ...transfers.download(source) } as const
         } catch (error) {
           if (!(error instanceof DuplicateBackupIds)) throw error
-          if (!input?.rescue) return { ok: false, error: error.message, rescueAvailable: true } as const
-          return { ok: true, ...transfers.download(JSON.stringify(rescueContents(raw))) } as const
+          const source = JSON.stringify(rescueContents(raw))
+          if (input?.rescue) return { ok: true, ...transfers.download(source) } as const
+          checkBackupDownloadSize(source)
+          return { ok: false, error: error.message, rescueAvailable: true } as const
         }
       }, false)
     } catch (error) { return { ok: false, error: messageOf(error) } as const }

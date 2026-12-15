@@ -26,12 +26,14 @@ INTERNAL_SNAPSHOT = re.compile(
     re.MULTILINE,
 )
 LEGACY = {
-    'src/core/transfer.ts', 'src/worker/collections.ts', 'src/core/transfer.test.ts', 'src/worker/collections.test.ts',
+    'src/core/transfer.ts', 'src/core/transfer.test.ts', 'src/worker/collections.test.ts',
     'docs/THIRD-PARTY-NOTICES.md', 'docs/TASKHARBOR-MIGRATION.md', 'docs/DESIGN.md', 'docs/SOURCE-SEPARATION.md',
 }
 EXPLAINED_LEGACY_TEXT = {
     'README.md': ('[simple-todo](https://github.com/csavur/simple-todo)',),
     'docs/VERIFICATION.md': ('`simple-todo` 归属说明', '`simple-todo` 兼容接收', '`skills/simple-todo/SKILL.md`'),
+    'src/core/collection-format.ts': ('simple-todo.collection',),
+    'src/worker/rescue-backup.test.ts': ('simple-todo.collection',),
 }
 MACHINE_PATH = re.compile(r'(?<![\w])(?:[A-Z]:[/\\]|/(?:Users|home)/[^/\s]+/)')
 

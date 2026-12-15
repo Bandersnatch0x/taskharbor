@@ -91,7 +91,8 @@ declare module 'orca' {
     'inbox.path': { output: { path: string } }
     /** Whether the quick-add shortcut was pressed while no panel was open to hear it. Asking clears it. */
     'compose.take': { output: { pending: boolean } }
-    'navigation.take': { output: { intent: PanelNavigation | null } }
+    'navigation.take': { output: { intent: PanelNavigation; token: string } | { intent: null; token: null } }
+    'navigation.ack': { input: { token: string }; output: Record<string, never> }
   }
   interface PluginPanelEvents {
     /** The quick-add shortcut was pressed: open the form for a new to-do. */

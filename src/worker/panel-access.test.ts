@@ -16,7 +16,7 @@ test('the command palette offers Today, Pending Review and Review', () => {
   }
 })
 
-test('a cold navigation shares open and delivers only the latest intent once', async () => {
+test('a cold navigation shares open and retains only the latest intent until acknowledged', async () => {
   const calls: string[][] = []
   const worker = await mountWorker({ default: orca => registerPanelAccess(orca, async args => {
     calls.push([...args])
@@ -26,10 +26,14 @@ test('a cold navigation shares open and delivers only the latest intent once', a
     const commands = destinations.map(([id]) => worker.command(id))
     assert.deepEqual(await Promise.all(commands), ['', '', ''])
     assert.deepEqual(calls, [['plugin', 'list'], ['plugin', 'open', 'dev.taskharbor', '--panel=taskharbor']])
-    assert.deepEqual(await worker.request('navigation.take'), { intent: { screen: 'review' } })
-    assert.deepEqual(await worker.request('navigation.take'), { intent: null })
+    const taken = await worker.request('navigation.take')
+    assert.deepEqual(taken.intent, { screen: 'review' })
+    assert.ok(taken.token)
+    assert.deepEqual(await worker.request('navigation.take'), taken)
+    await worker.request('navigation.ack', { token: taken.token })
+    assert.deepEqual(await worker.request('navigation.take'), { intent: null, token: null })
     assert.equal(await worker.command('taskharbor.open'), '')
-    assert.deepEqual(await worker.request('navigation.take'), { intent: null })
+    assert.deepEqual(await worker.request('navigation.take'), { intent: null, token: null })
   } finally { await worker.deactivate() }
 })
 
@@ -41,11 +45,30 @@ test('an open panel takes each destination without another plugin open', async (
   }) }, { host: mockHost() })
   try {
     for (const [id, , intent] of destinations) {
-      assert.deepEqual(await Promise.all([worker.command(id), worker.request('navigation.take')]), ['', { intent }])
+      const [result, taken] = await Promise.all([worker.command(id), worker.request('navigation.take')])
+      assert.equal(result, '')
+      assert.deepEqual(taken.intent, intent)
+      assert.ok(taken.token)
       assert.deepEqual(worker.posts.at(-1), { event: 'navigation', payload: {} })
-      assert.deepEqual(await worker.request('navigation.take'), { intent: null })
+      await worker.request('navigation.ack', { token: taken.token })
+      assert.deepEqual(await worker.request('navigation.take'), { intent: null, token: null })
     }
     assert.deepEqual(calls, [])
+  } finally { await worker.deactivate() }
+})
+
+test('an old acknowledgement cannot clear a newer navigation', async () => {
+  const worker = await mountWorker({ default: orca => registerPanelAccess(orca, async () => []) }, { host: mockHost() })
+  try {
+    const [firstResult, first] = await Promise.all([worker.command('taskharbor.showToday'), worker.request('navigation.take')])
+    assert.equal(firstResult, '')
+    const [latestResult, latest] = await Promise.all([worker.command('taskharbor.showReview'), worker.request('navigation.take')])
+    assert.equal(latestResult, '')
+    assert.ok(first.token && latest.token && first.token !== latest.token)
+    await worker.request('navigation.ack', { token: first.token })
+    assert.deepEqual(await worker.request('navigation.take'), latest)
+    await worker.request('navigation.ack', { token: latest.token })
+    assert.deepEqual(await worker.request('navigation.take'), { intent: null, token: null })
   } finally { await worker.deactivate() }
 })
 

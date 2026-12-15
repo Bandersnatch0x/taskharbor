@@ -1,4 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { createHash } from 'node:crypto'
 import { createWorker } from '../worker.ts'
 import { importFile } from '../core/transfer.ts'
 import { DEFAULT_PREFS } from '../core/prefs.ts'
@@ -130,6 +131,41 @@ test('rescue rejects invalid formats and collections, oversized UTF-8, and legac
     const atLimit = source + ' '.repeat(MAX_TRANSFER_BYTES - new TextEncoder().encode(source).byteLength)
     const fits = await worker.request('import.preview', { source: atLimit })
     assert.ok(fits.ok && (await snapshotValue(worker, fits))?.canRestore)
+    assert.deepEqual(mutations, [])
+  } finally { await worker.deactivate() }
+})
+
+for (const format of ['taskharbor.collection', 'simple-todo.collection']) {
+  test(`rescue rejects preferences marked ${format} before writing`, async () => {
+    const { worker, mutations } = await fixture()
+    try {
+      const source = JSON.stringify({ ...rescue, prefs: { format, other: 'ordinary JSON value' } })
+      const digest = createHash('sha256').update(source, 'utf16le').digest('hex')
+      const refusal = { ok: false, error: 'Rescue backup preferences use a reserved storage format.' }
+      assert.deepEqual(await worker.request('import.preview', { source }), refusal)
+      assert.deepEqual(await worker.request('todo.import', { source, digest }), refusal)
+      assert.deepEqual(mutations, [])
+      assert.deepEqual(await snapshotValue(worker, await worker.request('prefs.snapshot')), DEFAULT_PREFS)
+    } finally { await worker.deactivate() }
+  })
+}
+
+test('duplicate IDs with malformed preferences do not offer rescue export', async () => {
+  const { worker, mutations } = await fixture({ todos, prefs: [] })
+  try {
+    const refusal = { ok: false, error: 'Invalid rescue backup collections.' }
+    assert.deepEqual(await worker.request('backup.prepare'), refusal)
+    assert.deepEqual(await worker.request('backup.prepare', { rescue: true }), refusal)
+    assert.deepEqual(mutations, [])
+  } finally { await worker.deactivate() }
+})
+
+test('duplicate IDs do not offer a rescue file that exceeds the download limit', async () => {
+  const { worker, mutations } = await fixture({ todos, prefs: { extra: '😀'.repeat(MAX_TRANSFER_BYTES / 4) } })
+  try {
+    const refusal = { ok: false, error: 'Backup exceeds the 16 MiB file limit.' }
+    assert.deepEqual(await worker.request('backup.prepare'), refusal)
+    assert.deepEqual(await worker.request('backup.prepare', { rescue: true }), refusal)
     assert.deepEqual(mutations, [])
   } finally { await worker.deactivate() }
 })

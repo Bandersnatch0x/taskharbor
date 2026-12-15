@@ -6,6 +6,10 @@ type BufferEntry<Result> = { expires: number } & (
 const LIFETIME_MS = 10 * 60 * 1000
 const MAX_BUFFERS = 6
 
+export function checkBackupDownloadSize(source: string): void {
+  if (new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) throw new Error('Backup exceeds the 16 MiB file limit.')
+}
+
 export function transferBuffers<Result>(now: () => number, newId: () => string) {
   const entries = new Map<string, BufferEntry<Result>>()
   function prune(): void {
@@ -40,7 +44,7 @@ export function transferBuffers<Result>(now: () => number, newId: () => string) 
       return new TextEncoder().encode(source).length < 512 * 1024 ? { value } : { transfer: add({ kind: 'download', source, expires: now() + LIFETIME_MS }) }
     },
     download(source: string): TransferRef {
-      if (new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) throw new Error('Backup exceeds the 16 MiB file limit.')
+      checkBackupDownloadSize(source)
       return add({ kind: 'download', source, expires: now() + LIFETIME_MS })
     },
     upload(length: number): TransferRef {

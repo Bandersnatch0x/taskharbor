@@ -15778,8 +15778,8 @@ function ss(e) {
 	function It() {
 		return Pt = Pt.then(async () => {
 			if (r) return;
-			let { intent: e } = await orca.plugin.request("navigation.take");
-			!r && e && (e.screen === "tasks" && t.prefs.due !== e.scope && M({ due: e.scope }), ut(e.screen));
+			let { intent: e, token: n } = await orca.plugin.request("navigation.take");
+			!r && e && (e.screen === "tasks" && t.prefs.due !== e.scope && M({ due: e.scope }), ut(e.screen), await orca.plugin.request("navigation.ack", { token: n }));
 		}).catch((e) => T("danger", "Could not load: {error}", void 0, { error: Ko(e) })), Pt;
 	}
 	let Lt = (async () => {

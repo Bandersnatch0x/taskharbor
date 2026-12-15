@@ -12,7 +12,7 @@ const destinations: Record<string, PanelNavigation> = {
 export function registerPanelAccess(orca: Pick<OrcaWorkerApi, 'commands' | 'panels'>, cli: OrcaCli): void {
   let requested = false
   let opening: Promise<string> | undefined
-  let navigation: PanelNavigation | null = null
+  let navigation: { intent: PanelNavigation; token: string } | null = null
   let waiting: { result: Promise<string>; finish: (result: string | Promise<string>) => void } | undefined
 
   async function discoverAndOpen(): Promise<string> {
@@ -59,18 +59,20 @@ export function registerPanelAccess(orca: Pick<OrcaWorkerApi, 'commands' | 'pane
 
   for (const [command, destination] of Object.entries(destinations)) {
     orca.commands.register(command, () => {
-      navigation = destination
-      // Posting has no receipt, so the panel's take request acknowledges delivery.
+      navigation = { intent: destination, token: crypto.getRandomValues(new Uint32Array(4)).join('-') }
+      // A take confirms the panel is listening even while its response is in flight.
       const result = opening ?? (waiting ??= waitForPanel()).result
       orca.panels.post('navigation', {})
       return result
     })
   }
   orca.panels.handle('navigation.take', () => {
-    const intent = navigation
-    navigation = null
-    if (intent) waiting?.finish('')
-    return { intent }
+    if (navigation) waiting?.finish('')
+    return navigation ?? { intent: null, token: null }
+  })
+  orca.panels.handle('navigation.ack', input => {
+    if (navigation && input?.token === navigation.token) navigation = null
+    return {}
   })
 
   orca.commands.register('taskharbor.open', open)

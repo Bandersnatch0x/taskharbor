@@ -1,19 +1,19 @@
 import type { JsonValue, StorageApi } from 'orca'
 import { randomUUID } from 'node:crypto'
+import { COLLECTION_FORMAT, isCollectionFormat } from '../core/collection-format.ts'
 
 export const COLLECTION_KEYS = new Set(['todos', 'prefs', 'activity', 'launches', 'inbox-receipt'])
-const FORMAT = 'taskharbor.collection'
 const CHUNK_UNITS = 32 * 1024
 const VALUE_BYTES = 256 * 1024
 const MAX_CHUNKS = 160
 const REVISION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const OWNED_CHUNK = /^collection:(todos|prefs|activity|launches):[0-9a-f-]{36}:\d+$/
-interface Index { format: typeof FORMAT; revision: string; chunks: number; units: number }
+interface Index { format: typeof COLLECTION_FORMAT; revision: string; chunks: number; units: number }
 
 function indexOf(raw: JsonValue | null): Index | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw.format !== FORMAT && raw.format !== 'simple-todo.collection')) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !isCollectionFormat(raw.format)) return undefined
   if (typeof raw.revision !== 'string' || !REVISION.test(raw.revision) || typeof raw.chunks !== 'number' || !Number.isSafeInteger(raw.chunks) || raw.chunks < 1 || raw.chunks > MAX_CHUNKS || typeof raw.units !== 'number' || !Number.isSafeInteger(raw.units) || raw.units < 1 || Math.ceil(raw.units / CHUNK_UNITS) !== raw.chunks) throw new Error('Invalid collection index. Stored data was not changed.')
-  return { format: FORMAT, revision: raw.revision, chunks: raw.chunks, units: raw.units }
+  return { format: COLLECTION_FORMAT, revision: raw.revision, chunks: raw.chunks, units: raw.units }
 }
 
 function chunkKey(key: string, index: Index, part: number): string {
@@ -45,7 +45,7 @@ export function collections(storage: StorageApi) {
       if (!COLLECTION_KEYS.has(key)) throw new Error('Invalid collection key.')
       const source = JSON.stringify(value)
       if (new TextEncoder().encode(source).length <= VALUE_BYTES) return value
-      const index: Index = { format: FORMAT, revision: randomUUID(), chunks: Math.ceil(source.length / CHUNK_UNITS), units: source.length }
+      const index: Index = { format: COLLECTION_FORMAT, revision: randomUUID(), chunks: Math.ceil(source.length / CHUNK_UNITS), units: source.length }
       if (index.chunks > MAX_CHUNKS) throw new Error('Collection exceeds Orca storage capacity. Nothing was committed.')
       for (let part = 0; part < index.chunks; part++) await storage.set(chunkKey(key, index, part), source.slice(part * CHUNK_UNITS, (part + 1) * CHUNK_UNITS))
       return { ...index }

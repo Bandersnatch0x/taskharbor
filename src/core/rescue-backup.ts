@@ -2,6 +2,7 @@ import { parseActivity, type Activity } from './activity.ts'
 import { parseLaunchJournal, type StoredLaunch } from './launch-journal.ts'
 import { parseTodos } from './todo-decoder.ts'
 import { validId } from './binding.ts'
+import { isCollectionFormat } from './collection-format.ts'
 
 const RESCUE_FORMAT = 'taskharbor-rescue'
 interface RescueBackup {
@@ -34,6 +35,9 @@ export function rescueContents(raw: Record<string, unknown>): RescueBackup {
   if (!Array.isArray(todos) || !(prefs === null || (prefs && typeof prefs === 'object' && !Array.isArray(prefs))) ||
     !(activity === null || Array.isArray(activity)) || !(launches === null || Array.isArray(launches))) {
     throw new Error('Invalid rescue backup collections.')
+  }
+  if (prefs !== null && 'format' in prefs && isCollectionFormat(prefs.format)) {
+    throw new Error('Rescue backup preferences use a reserved storage format.')
   }
   if (!duplicateTodoGroups(parseTodos(todos).filter(todo => validId(todo.id))).length) throw new Error('A rescue backup requires duplicate legacy to-do IDs.')
   parseActivity(activity)

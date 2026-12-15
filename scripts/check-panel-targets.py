@@ -15,7 +15,7 @@ MOCK = """(() => {
   const panelEvents = new Map();
   let receiptNumber = 0;
   const receipts = new Map();
-  window.fixture = { projects:dir, calls:[], pending:0, receipts, navigation:null,
+  window.fixture = { projects:dir, calls:[], pending:0, receipts,
     post(event) { for (const fn of panelEvents.get(event) || []) fn({}); } };
   window.orca = { on(){}, files:{async saveAs(options){fixture.saved=options;return {status:'saved'}}}, storage:{ async get(k){
     const value = JSON.parse(sessionStorage.getItem(k));
@@ -71,9 +71,14 @@ MOCK = """(() => {
         } catch(error) {return {ok:false,error:error.message};}
       }
       if(k==='compose.take') return {pending:false};
-      if(k==='navigation.take') {
-        const intent=fixture.navigation; fixture.navigation=null;
-        return {intent};
+      if(k.startsWith('navigation.')) {
+        const reply=fixture.navigationHandlers?.get(k)?.(v) ?? {intent:null,token:null};
+        if(k==='navigation.take' && fixture.navigationGate) {
+          const gate=fixture.navigationGate; fixture.navigationGate=null;
+          fixture.navigationPaused=true;
+          await gate;
+        }
+        return reply;
       }
       if(k==='projects.list') return {ok:true, projects:fixture.projects, labels:['web'], coverage:{projects:'listed', workspaces:'listed'}};
       if(k==='workspace.open') return {ok:true};
@@ -299,7 +304,7 @@ def assets():
         "const paths=JSON.parse(readFileSync(0,'utf8'));"
         "process.stdout.write(JSON.stringify(paths.map(p=>stripTypeScriptTypes(readFileSync(p,'utf8')))));"
     )
-    paths = sorted(p for p in (ROOT / 'src').rglob('*.ts') if '.test.' not in p.name and p.name != 'worker.ts' and ('worker' not in p.parts or p.name == 'transfers.ts'))
+    paths = sorted(p for p in (ROOT / 'src').rglob('*.ts') if '.test.' not in p.name and p.name != 'worker.ts' and ('worker' not in p.parts or p.name in {'panel-access.ts', 'transfers.ts'}))
     result = subprocess.run(['node', '-e', source], input=json.dumps([str(p) for p in paths]), capture_output=True, text=True, encoding='utf-8', check=True)
     files = {f'/{p.relative_to(ROOT).as_posix()}': ('text/javascript', src) for p, src in zip(paths, json.loads(result.stdout), strict=True)}
     for name, mime in [('index.html', 'text/html'), ('panel.css', 'text/css')]:
@@ -745,6 +750,19 @@ def check_due_soon_edits(page):
     print('PASS: 旧日历期限保留原样式，不进入精确软提醒窗口。')
 
 
+def install_navigation_worker(page):
+    page.evaluate('''async () => {
+      const {registerPanelAccess}=await import('/src/worker/panel-access.ts');
+      const commands=new Map();
+      const handlers=fixture.navigationHandlers=new Map();
+      fixture.command=id => {void commands.get(id)();};
+      registerPanelAccess({
+        commands:{register:(id,handler)=>commands.set(id,handler)},
+        panels:{handle:(kind,handler)=>handlers.set(kind,handler),post:event=>fixture.post(event)},
+      }, async () => []);
+    }''')
+
+
 def check_command_navigation(page, evidence=None):
     # UTC is already November 21, but it is still November 20 in New York.
     page.clock.install(time='2026-11-21T02:00:00Z')
@@ -764,18 +782,19 @@ def check_command_navigation(page, evidence=None):
       sessionStorage.setItem('prefs', JSON.stringify({scope:'unbound', hiddenPriorities:['low'], tags:['work']}));
     }''', todos)
     page.reload()
+    install_navigation_worker(page)
     page.evaluate('''async () => {
       const {panel,startPanel}=await import('/panel/build/app.js');
       await panel.ready;
       panel.dispose();
-      fixture.navigation={screen:'review-queue'};
+      fixture.command('taskharbor.showReviewQueue');
       window.commandPanel=startPanel(document.getElementById('panel-root'));
       await commandPanel.ready;
     }''')
     nav = lambda value: page.locator(f'[data-act="screen"][data-value="{value}"]')
     expect(nav('review-queue')).to_have_attribute('aria-pressed', 'true')
     expect(nav('review-queue')).to_be_focused()
-    assert page.evaluate('fixture.navigation') is None
+    assert page.evaluate("fixture.navigationHandlers.get('navigation.take')().intent") is None
 
     nav('tasks').click()
     page.get_by_role('button', name='New to-do').click()
@@ -787,21 +806,21 @@ def check_command_navigation(page, evidence=None):
     search.fill('audit')
     expect(page.locator('#list .row')).to_have_count(2)
 
-    def send(intent):
-        page.evaluate("intent => {fixture.navigation=intent; fixture.post('navigation')}", intent)
+    def send(command):
+        page.evaluate("command => fixture.command('taskharbor.'+command)", command)
 
-    send({'screen': 'review'})
+    send('showReview')
     expect(nav('review')).to_have_attribute('aria-pressed', 'true')
     expect(nav('review')).to_be_focused()
     expect(page.locator('.review-metrics')).to_be_visible()
     if evidence:
         page.screenshot(path=evidence / 'review.png')
-    send({'screen': 'review-queue'})
+    send('showReviewQueue')
     expect(nav('review-queue')).to_be_focused()
     expect(nav('review-queue')).to_have_attribute('aria-pressed', 'true')
     if evidence:
         page.screenshot(path=evidence / 'review-queue.png')
-    send({'screen': 'tasks', 'scope': 'today'})
+    send('showToday')
     expect(nav('tasks')).to_be_focused()
     expect(search).to_have_value('audit')
     expect(page.locator('#list .row')).to_have_count(1)
@@ -813,7 +832,7 @@ def check_command_navigation(page, evidence=None):
         page.screenshot(path=evidence / 'today.png')
     page.get_by_role('button', name='New to-do').click()
     expect(title).to_have_value('Keep this command draft')
-    send({'screen': 'review'})
+    send('showReview')
     expect(nav('review')).to_have_attribute('aria-pressed', 'true')
     expect(title).to_have_value('Keep this command draft')
     page.keyboard.press('Escape')
@@ -840,6 +859,35 @@ def check_command_navigation(page, evidence=None):
     expect(nav('tasks')).to_have_attribute('aria-pressed', 'true')
     assert not page.evaluate("fixture.calls.some(([kind])=>kind==='review.snapshot')")
     print('PASS: 命令导航冷启动、实时切换和焦点；今天按本地日历过滤，保留搜索、筛选与草稿；重复信号、重挂载和重载不重放。')
+
+
+def check_navigation_remount(page):
+    page.goto(ORIGIN + '/panel/index.html')
+    install_navigation_worker(page)
+    page.evaluate('''async () => {
+      const {panel,startPanel}=await import('/panel/build/app.js');
+      await panel.ready;
+      panel.dispose();
+      fixture.command('taskharbor.showReview');
+      fixture.navigationGate=new Promise(resolve=>fixture.releaseNavigation=resolve);
+      window.oldPanel=startPanel(document.getElementById('panel-root'));
+    }''')
+    page.wait_for_function('fixture.navigationPaused')
+    page.evaluate('''async () => {
+      const {startPanel}=await import('/panel/build/app.js');
+      oldPanel.dispose();
+      const newPanel=startPanel(document.getElementById('panel-root'));
+      await newPanel.ready;
+      fixture.releaseNavigation();
+      await oldPanel.ready;
+    }''')
+    review = page.locator('[data-act="screen"][data-value="review"]')
+    expect(review).to_have_attribute('aria-pressed', 'true')
+    expect(review).to_be_focused()
+    assert page.evaluate("fixture.calls.filter(([kind])=>kind==='review.snapshot').length") == 1
+    assert page.evaluate("fixture.calls.filter(([kind])=>kind==='navigation.ack').length") == 1
+    assert page.evaluate("fixture.navigationHandlers.get('navigation.take')().intent") is None
+    print('PASS: 导航响应在途时重挂载，新面板应用并确认一次，已卸载的面板不再应用。')
 
 
 def check_completion(page):
@@ -2083,6 +2131,7 @@ def main(coverage=None):
             check_due_soon_edits(new_page('Asia/Tokyo'))
             check_completion(new_page('Asia/Tokyo'))
             check_command_navigation(new_page('America/New_York'))
+            check_navigation_remount(new_page('America/New_York'))
             check_chat_review(new_page('Asia/Tokyo'))
             check_save_conflicts(new_page('Asia/Tokyo'))
             check_save_failure(new_page('Asia/Tokyo'))

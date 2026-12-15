@@ -1262,10 +1262,11 @@ let navigationQueue = Promise.resolve()
 function takeNavigation(): Promise<void> {
   navigationQueue = navigationQueue.then(async () => {
     if (closed) return
-    const { intent } = await orca.plugin.request('navigation.take')
+    const { intent, token } = await orca.plugin.request('navigation.take')
     if (closed || !intent) return
     if (intent.screen === 'tasks' && state.prefs.due !== intent.scope) setPrefs({ due: intent.scope })
     navigateScreen(intent.screen)
+    await orca.plugin.request('navigation.ack', { token })
   }).catch(error => showToast('danger', 'Could not load: {error}', undefined, { error: report(error) }))
   return navigationQueue
 }
