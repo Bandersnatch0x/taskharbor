@@ -13,7 +13,7 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ![TaskHarbor 任务与人工验收](assets/taskharbor-panel.png)
 
-> **v0.0.4 为本地候选。** 部分真实宿主验收项仍在跟进，见[宿主验收](docs/HOST-ACCEPTANCE.md)。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
+> **0.0.4 已发布。** 插件索引与部分真实宿主验收项仍在跟进，未通过项见[宿主验收](docs/HOST-ACCEPTANCE.md)。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
 
 ## 功能
 
