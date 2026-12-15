@@ -48,6 +48,18 @@
       {
         "id": "taskharbor.quickAdd",
         "title": "TaskHarbor: New Task"
+      },
+      {
+        "id": "taskharbor.showToday",
+        "title": "TaskHarbor: Show Today"
+      },
+      {
+        "id": "taskharbor.showReviewQueue",
+        "title": "TaskHarbor: Show Pending Review"
+      },
+      {
+        "id": "taskharbor.showReview",
+        "title": "TaskHarbor: Show Review"
       }
     ],
     "keybindings": [

@@ -12,9 +12,11 @@ MOCK = """(() => {
     workspaces: [{id:'w', name:hostId === 'local' ? 'local fix' : 'remote fix', kind:'worktree', branch:'fix', path:'/srv/fix', uniqueId:false}] }));
   dir.push({hostId:'local', id:'docs', name:'Notes', path:'/notes', kind:'folder', workspaces:[{id:'notes-dir', name:'Notes', kind:'folder', path:'/notes', branch:null, uniqueId:true}]});
   const listeners = [];
+  const panelEvents = new Map();
   let receiptNumber = 0;
   const receipts = new Map();
-  window.fixture = { projects:dir, calls:[], pending:0, receipts };
+  window.fixture = { projects:dir, calls:[], pending:0, receipts, navigation:null,
+    post(event) { for (const fn of panelEvents.get(event) || []) fn({}); } };
   window.orca = { on(){}, files:{async saveAs(options){fixture.saved=options;return {status:'saved'}}}, storage:{ async get(k){
     const value = JSON.parse(sessionStorage.getItem(k));
     if (k==='todos' && fixture.readGate) {
@@ -38,7 +40,12 @@ MOCK = """(() => {
       sessionStorage.setItem(k, JSON.stringify(v)); for(const fn of listeners) fn({key:k});
     },
     onDidChange(fn){listeners.push(fn)} },
-    plugin:{ on(){}, async request(k,v,internal=false){
+    plugin:{ on(event,fn){
+      if (!panelEvents.has(event)) panelEvents.set(event,new Set());
+      const subscribers=panelEvents.get(event);
+      subscribers.add(fn);
+      return {dispose:()=>subscribers.delete(fn)};
+    }, async request(k,v,internal=false){
       if(!internal) {
         if(new TextEncoder().encode(JSON.stringify({name:k,input:v})).length>64*1024) throw Error('Panel request exceeds 64 KiB');
         fixture.calls.push([k,v]);
@@ -55,6 +62,10 @@ MOCK = """(() => {
         } catch(error) {return {ok:false,error:error.message};}
       }
       if(k==='compose.take') return {pending:false};
+      if(k==='navigation.take') {
+        const intent=fixture.navigation; fixture.navigation=null;
+        return {intent};
+      }
       if(k==='projects.list') return {ok:true, projects:fixture.projects, labels:['web'], coverage:{projects:'listed', workspaces:'listed'}};
       if(k==='workspace.open') return {ok:true};
       if(k==='launch.list') return {ok:true,...fixture.transfers.snapshot(JSON.parse(sessionStorage.getItem('launches')) || [])};
@@ -710,6 +721,103 @@ def check_due_soon_edits(page):
     assert 'due-reminder' not in old_deadline.get_attribute('class').split()
     assert page.locator('.due-soon-notice').count() == 0
     print('PASS: 旧日历期限保留原样式，不进入精确软提醒窗口。')
+
+
+def check_command_navigation(page, evidence=None):
+    # UTC is already November 21, but it is still November 20 in New York.
+    page.clock.install(time='2026-11-21T02:00:00Z')
+    page.goto(ORIGIN + '/panel/index.html')
+    todos = [
+        {'id': name, 'text': name, 'done': False, 'createdAt': 1, 'due': due, 'priority': priority, 'tags': tags}
+        for name, due, priority, tags in [
+            ('audit today', '2026-11-20', 'high', ['work']),
+            ('audit tomorrow', '2026-11-21', 'high', ['work']),
+            ('audit low', '2026-11-20', 'low', ['work']),
+            ('audit other tag', '2026-11-20', 'high', ['home']),
+            ('read today', '2026-11-20', 'high', ['work']),
+        ]
+    ]
+    page.evaluate('''todos => {
+      sessionStorage.setItem('todos', JSON.stringify(todos));
+      sessionStorage.setItem('prefs', JSON.stringify({scope:'unbound', hiddenPriorities:['low'], tags:['work']}));
+    }''', todos)
+    page.reload()
+    page.evaluate('''async () => {
+      const {panel,startPanel}=await import('/panel/build/app.js');
+      await panel.ready;
+      panel.dispose();
+      fixture.navigation={screen:'review-queue'};
+      window.commandPanel=startPanel(document.getElementById('panel-root'));
+      await commandPanel.ready;
+    }''')
+    nav = lambda value: page.locator(f'[data-act="screen"][data-value="{value}"]')
+    expect(nav('review-queue')).to_have_attribute('aria-pressed', 'true')
+    expect(nav('review-queue')).to_be_focused()
+    assert page.evaluate('fixture.navigation') is None
+
+    nav('tasks').click()
+    page.get_by_role('button', name='New to-do').click()
+    title = page.get_by_role('textbox', name='Task title', exact=True)
+    title.fill('Keep this command draft')
+    page.keyboard.press('Escape')
+    page.get_by_role('button', name='Search', exact=True).click()
+    search = page.get_by_role('searchbox', name='Search to-dos')
+    search.fill('audit')
+    expect(page.locator('#list .row')).to_have_count(2)
+
+    def send(intent):
+        page.evaluate("intent => {fixture.navigation=intent; fixture.post('navigation')}", intent)
+
+    send({'screen': 'review'})
+    expect(nav('review')).to_have_attribute('aria-pressed', 'true')
+    expect(nav('review')).to_be_focused()
+    expect(page.locator('.review-metrics')).to_be_visible()
+    if evidence:
+        page.screenshot(path=evidence / 'review.png')
+    send({'screen': 'review-queue'})
+    expect(nav('review-queue')).to_be_focused()
+    expect(nav('review-queue')).to_have_attribute('aria-pressed', 'true')
+    if evidence:
+        page.screenshot(path=evidence / 'review-queue.png')
+    send({'screen': 'tasks', 'scope': 'today'})
+    expect(nav('tasks')).to_be_focused()
+    expect(search).to_have_value('audit')
+    expect(page.locator('#list .row')).to_have_count(1)
+    expect(page.locator('#list .row')).to_contain_text('audit today')
+    page.wait_for_function("JSON.parse(sessionStorage.getItem('prefs')).due==='today'")
+    prefs = page.evaluate("JSON.parse(sessionStorage.getItem('prefs'))")
+    assert [prefs['scope'], prefs['hiddenPriorities'], prefs['tags']] == ['unbound', ['low'], ['work']]
+    if evidence:
+        page.screenshot(path=evidence / 'today.png')
+    page.get_by_role('button', name='New to-do').click()
+    expect(title).to_have_value('Keep this command draft')
+    send({'screen': 'review'})
+    expect(nav('review')).to_have_attribute('aria-pressed', 'true')
+    expect(title).to_have_value('Keep this command draft')
+    page.keyboard.press('Escape')
+    expect(nav('review')).to_be_focused()
+    expect(page.locator('.review-metrics')).to_be_visible()
+
+    # A duplicate signal after consumption cannot apply the previous intent again.
+    count = page.evaluate("fixture.calls.filter(([kind])=>kind==='review.snapshot').length")
+    nav('tasks').click()
+    takes = page.evaluate("fixture.calls.filter(([kind])=>kind==='navigation.take').length")
+    page.evaluate("fixture.post('navigation')")
+    page.wait_for_function("count=>fixture.calls.filter(([kind])=>kind==='navigation.take').length===count+1", arg=takes)
+    expect(nav('tasks')).to_have_attribute('aria-pressed', 'true')
+    page.evaluate('''async () => {
+      const {startPanel}=await import('/panel/build/app.js');
+      commandPanel.dispose();
+      window.commandPanel=startPanel(document.getElementById('panel-root'));
+      await commandPanel.ready;
+    }''')
+    assert page.evaluate("fixture.calls.filter(([kind])=>kind==='review.snapshot').length") == count
+    expect(nav('tasks')).to_have_attribute('aria-pressed', 'true')
+    page.reload()
+    page.evaluate("async () => {const {panel}=await import('/panel/build/app.js'); await panel.ready;}")
+    expect(nav('tasks')).to_have_attribute('aria-pressed', 'true')
+    assert not page.evaluate("fixture.calls.some(([kind])=>kind==='review.snapshot')")
+    print('PASS: 命令导航冷启动、实时切换和焦点；今天按本地日历过滤，保留搜索、筛选与草稿；重复信号、重挂载和重载不重放。')
 
 
 def check_completion(page):
@@ -1896,6 +2004,7 @@ def main(coverage=None):
             check_due_soon(new_page('Asia/Tokyo'))
             check_due_soon_edits(new_page('Asia/Tokyo'))
             check_completion(new_page('Asia/Tokyo'))
+            check_command_navigation(new_page('America/New_York'))
             check_chat_review(new_page('Asia/Tokyo'))
             check_save_conflicts(new_page('Asia/Tokyo'))
             check_save_failure(new_page('Asia/Tokyo'))

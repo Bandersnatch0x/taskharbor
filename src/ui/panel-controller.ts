@@ -848,13 +848,19 @@ function togglePicker(kind: UiState['popover'], control: HTMLElement): void {
   host.querySelector<HTMLElement>('.picker-popover [role="menuitemradio"][aria-checked="true"]:not(:disabled)')?.focus()
 }
 
+function navigateScreen(value: UiState['screen']): void {
+  session.screen(value)
+  publish()
+  const action = { act: 'screen', value: value === 'calendar' ? 'tasks' : value }
+  if (dialogKey) dialogOrigin = action
+  else focusAction(action)
+  if (value === 'review') void loadReview()
+}
+
 const navigationCommands: Record<string, Command> = {
   screen: ({ value }) => {
     if (value !== 'tasks' && value !== 'calendar' && value !== 'review' && value !== 'review-queue') return
-    session.screen(value)
-    publish()
-    focusAction({ act: 'screen', value: value === 'calendar' ? 'tasks' : value })
-    if (value === 'review') void loadReview()
+    navigateScreen(value)
   },
   'calendar-toggle': () => {
     session.screen(state.calendarOpen ? 'tasks' : 'calendar')
@@ -1197,6 +1203,17 @@ document.addEventListener('visibilitychange', () => {
 }, { signal: lifetime.signal })
 publish()
 const initialDraft = session.draftVersion()
+let navigationQueue = Promise.resolve()
+function takeNavigation(): Promise<void> {
+  navigationQueue = navigationQueue.then(async () => {
+    if (closed) return
+    const { intent } = await orca.plugin.request('navigation.take')
+    if (closed || !intent) return
+    if (intent.screen === 'tasks' && state.prefs.due !== intent.scope) setPrefs({ due: intent.scope })
+    navigateScreen(intent.screen)
+  }).catch(error => showToast('danger', 'Could not load: {error}', undefined, { error: report(error) }))
+  return navigationQueue
+}
 const ready = (async () => {
   const draft = orca.storage.get(DRAFT_KEY).then(value => {
     if (session.restoreDraft(initialDraft, parseDraft(value))) publish()
@@ -1204,7 +1221,10 @@ const ready = (async () => {
   await Promise.all([refreshTodos(), refreshPrefs(), draft, loadProjects(), loadLaunches(), loadReminders()])
   if (closed) return
   const { pending } = await orca.plugin.request('compose.take')
-  if (!closed && pending) openComposer()
+  if (closed) return
+  if (pending) openComposer()
+  track(orca.plugin.on('navigation', () => { void takeNavigation() }))
+  await takeNavigation()
 })().catch(error => showToast('danger', 'Could not load: {error}', undefined, { error: report(error) }))
 function dispose(): void {
   if (closed) return

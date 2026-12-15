@@ -50,6 +50,8 @@ export interface Directory {
 /** A request either worked or failed with a message fit to show the person. */
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
+export type PanelNavigation = { screen: 'tasks'; scope: 'today' } | { screen: 'review-queue' | 'review' }
+
 declare module 'orca' {
   interface PluginRequests {
     /** Every Orca project, here and on paired Orca servers, sorted by name. */
@@ -86,9 +88,11 @@ declare module 'orca' {
     'inbox.path': { output: { path: string } }
     /** Whether the quick-add shortcut was pressed while no panel was open to hear it. Asking clears it. */
     'compose.take': { output: { pending: boolean } }
+    'navigation.take': { output: { intent: PanelNavigation | null } }
   }
   interface PluginPanelEvents {
     /** The quick-add shortcut was pressed: open the form for a new to-do. */
     compose: Record<string, never>
+    navigation: Record<string, never>
   }
 }

@@ -1,6 +1,53 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
 import { registerPanelAccess } from './panel-access.ts'
 import type { OrcaCli } from './cli.ts'
+
+const destinations = [
+  ['taskharbor.showToday', 'TaskHarbor: Show Today', { screen: 'tasks', scope: 'today' }],
+  ['taskharbor.showReviewQueue', 'TaskHarbor: Show Pending Review', { screen: 'review-queue' }],
+  ['taskharbor.showReview', 'TaskHarbor: Show Review', { screen: 'review' }],
+] as const
+
+test('the command palette offers Today, Pending Review and Review', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8'))
+  for (const [id, title] of destinations) {
+    assert.deepEqual(manifest.contributes.commands.find((command: { id: string }) => command.id === id), { id, title })
+  }
+})
+
+test('a cold navigation shares open and delivers only the latest intent once', async () => {
+  const calls: string[][] = []
+  const worker = await mountWorker({ default: orca => registerPanelAccess(orca, async args => {
+    calls.push([...args])
+    return [{ pluginKey: 'dev.taskharbor', isDev: true }, { pluginKey: 'published.taskharbor' }]
+  }) }, { host: mockHost() })
+  try {
+    const commands = destinations.map(([id]) => worker.command(id))
+    assert.deepEqual(await Promise.all(commands), ['', '', ''])
+    assert.deepEqual(calls, [['plugin', 'list'], ['plugin', 'open', 'dev.taskharbor', '--panel=taskharbor']])
+    assert.deepEqual(await worker.request('navigation.take'), { intent: { screen: 'review' } })
+    assert.deepEqual(await worker.request('navigation.take'), { intent: null })
+    assert.equal(await worker.command('taskharbor.open'), '')
+    assert.deepEqual(await worker.request('navigation.take'), { intent: null })
+  } finally { await worker.deactivate() }
+})
+
+test('an open panel takes each destination without another plugin open', async () => {
+  const calls: string[][] = []
+  const worker = await mountWorker({ default: orca => registerPanelAccess(orca, async args => {
+    calls.push([...args])
+    return [{ pluginKey: 'local.taskharbor' }]
+  }) }, { host: mockHost() })
+  try {
+    for (const [id, , intent] of destinations) {
+      assert.deepEqual(await Promise.all([worker.command(id), worker.request('navigation.take')]), ['', { intent }])
+      assert.deepEqual(worker.posts.at(-1), { event: 'navigation', payload: {} })
+      assert.deepEqual(await worker.request('navigation.take'), { intent: null })
+    }
+    assert.deepEqual(calls, [])
+  } finally { await worker.deactivate() }
+})
 
 test('a ready panel and a loading panel observe the same consumable compose request', async () => {
   const calls: string[][] = []

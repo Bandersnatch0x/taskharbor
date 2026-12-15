@@ -1,10 +1,19 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import type { PanelNavigation } from '../protocol.ts'
 import type { OrcaCli } from './cli.ts'
 
-// Own the command-to-panel handoff; only simultaneous opens share discovery.
+const PANEL_NAVIGATION_REPLY_MS = 500
+const destinations: Record<string, PanelNavigation> = {
+  'taskharbor.showToday': { screen: 'tasks', scope: 'today' },
+  'taskharbor.showReviewQueue': { screen: 'review-queue' },
+  'taskharbor.showReview': { screen: 'review' },
+}
+
 export function registerPanelAccess(orca: Pick<OrcaWorkerApi, 'commands' | 'panels'>, cli: OrcaCli): void {
   let requested = false
   let opening: Promise<string> | undefined
+  let navigation: PanelNavigation | null = null
+  let waiting: { result: Promise<string>; finish: (result: string | Promise<string>) => void } | undefined
 
   async function discoverAndOpen(): Promise<string> {
     try {
@@ -31,8 +40,38 @@ export function registerPanelAccess(orca: Pick<OrcaWorkerApi, 'commands' | 'pane
 
   function open(): Promise<string> {
     opening ??= discoverAndOpen().finally(() => { opening = undefined })
+    waiting?.finish(opening)
     return opening
   }
+
+  function waitForPanel() {
+    let finish!: NonNullable<typeof waiting>['finish']
+    const result = new Promise<string>(resolve => {
+      const timer = setTimeout(open, PANEL_NAVIGATION_REPLY_MS)
+      finish = value => {
+        clearTimeout(timer)
+        waiting = undefined
+        resolve(value)
+      }
+    })
+    return { result, finish }
+  }
+
+  for (const [command, destination] of Object.entries(destinations)) {
+    orca.commands.register(command, () => {
+      navigation = destination
+      // Posting has no receipt, so the panel's take request acknowledges delivery.
+      const result = opening ?? (waiting ??= waitForPanel()).result
+      orca.panels.post('navigation', {})
+      return result
+    })
+  }
+  orca.panels.handle('navigation.take', () => {
+    const intent = navigation
+    navigation = null
+    if (intent) waiting?.finish('')
+    return { intent }
+  })
 
   orca.commands.register('taskharbor.open', open)
   orca.commands.register('taskharbor.quickAdd', () => {
