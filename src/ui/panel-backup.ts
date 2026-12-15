@@ -1,14 +1,10 @@
-export type BackupPreparation =
-  | { ok: true; id: string; length: number }
-  | { ok: false; error: string }
-
 export type BackupChunk =
   | { ok: true; chunk: string; next: number }
   | { ok: false; error: string }
 
 export type BackupTransferResult =
   | { ok: true; source: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; rescueAvailable?: true }
   | undefined
 
 interface BackupTransferOptions {
@@ -34,7 +30,9 @@ function validPreparation(value: unknown): value is { ok: true; id: string; leng
 export async function prepareBackupTransfer(options: BackupTransferOptions): Promise<BackupTransferResult> {
   if (options.closed()) return undefined
   const prepared = await options.prepare()
-  if (isRecord(prepared) && prepared.ok === false && typeof prepared.error === 'string') return { ok: false, error: prepared.error }
+  if (isRecord(prepared) && prepared.ok === false && typeof prepared.error === 'string') {
+    return { ok: false, error: prepared.error, ...(prepared.rescueAvailable === true ? { rescueAvailable: true } : {}) }
+  }
   if (!validPreparation(prepared)) return { ok: false, error: 'Invalid backup preparation response.' }
 
   try {

@@ -6,7 +6,7 @@ import { Content, LoadState, Notice } from './panel-content.tsx'
 import { Navigation } from './panel-header.tsx'
 import { Summary } from './panel-summary.tsx'
 import { Glyph } from './panel-primitives.tsx'
-import { PanelEventProvider, usePanelEvents, type PanelEvents } from './panel-events.tsx'
+import { Action, PanelEventProvider, usePanelEvents, type PanelEvents } from './panel-events.tsx'
 import { DialogView, dialogModel } from './task-dialog.tsx'
 import { effectiveLanguage, translator } from '../core/i18n.ts'
 import { showsTaskFilters, taskDataReady, type UiState } from './state.ts'
@@ -25,6 +25,37 @@ function Surface({ children }: { children: ReactNode }) {
   const events = usePanelEvents()
   return <div style={{ display: 'contents' }} onKeyDown={event => events?.key(event.nativeEvent)}
     onPointerDownCapture={event => { if (event.target instanceof Element) events?.backdrop(event.target) }}>{children}</div>
+}
+
+function openRescueDialog(dialog: HTMLDialogElement | null) {
+  if (dialog && !dialog.open) dialog.showModal()
+}
+
+function RescueDialog({ state }: { state: UiState }) {
+  const events = usePanelEvents()
+  const preview = state.rescuePreview
+  if (!preview) return null
+  const t = translator(state.prefs.language)
+  return <dialog ref={openRescueDialog} className="task-dialog" aria-labelledby="rescue-title" aria-describedby="rescue-rules rescue-empty"
+    onCancel={event => {
+      event.preventDefault()
+      const cancel = event.currentTarget.querySelector<HTMLButtonElement>('[data-act="rescue-cancel"]')
+      if (cancel) events?.action('rescue-cancel', cancel)
+    }}>
+    <div className="dialog-header"><h2 id="rescue-title">{t('Restore rescue backup')}</h2></div>
+    <div className="dialog-content">
+      <p id="rescue-rules">{t('The rescue file contains full prompts and paths. Restore requires an empty ledger and has no in-app undo.')}</p>
+      <p id="rescue-empty">{t('An empty ledger has no task records, activity, launch history or custom preferences. Default preferences are allowed.')}</p>
+      <p>{t('{todos} task records · {prefs} preference fields · {activity} activity records · {launches} launch records', {
+        todos: preview.todos, prefs: preview.prefs, activity: preview.activity, launches: preview.launches
+      })}</p>
+      <p>{t('{count} history records refer to duplicate IDs. They remain associated with their old ID group.', { count: preview.unresolved })}</p>
+      <ul aria-label={t('Duplicate legacy IDs')}>{preview.groups.map(group => <li key={group.id}>{t('{id} · {count} occurrences', { id: group.id, count: group.count })}</li>)}</ul>
+      {!preview.canRestore && <p role="alert">{t('A rescue backup requires an empty ledger. Nothing was restored.')}</p>}
+    </div>
+    <div className="form-actions"><Action className="button ghost" act="rescue-cancel">{t(preview.canRestore ? 'Cancel' : 'Close')}</Action>
+      {preview.canRestore && <Action className="button primary" act="rescue-confirm">{t('Restore backup')}</Action>}</div>
+  </dialog>
 }
 
 function Panel({ host, state, events, kinds, dismiss, closed, importFile }: PanelProps) {
@@ -67,6 +98,7 @@ function Panel({ host, state, events, kinds, dismiss, closed, importFile }: Pane
     <div id="summary"><Summary state={state} now={now} /></div><div id="list"><LoadState state={state} />{taskDataReady(state) ? <Content state={state} now={now} /> : null}</div>
   </div>{!model && notice}
   <DialogView container={host} state={state} kinds={kinds} onDismiss={dismiss} onClose={closed} notice={notice} />
+  <RescueDialog state={state} />
   <input id="import-file" type="file" accept=".json,.md,.markdown,.txt,application/json,text/markdown,text/plain" hidden onChange={event => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''

@@ -9,6 +9,13 @@ const target = { binding, path: '/fixture/demo', environment: 'local', worktree:
 const receipt = (at: number): LaunchReceipt => ({ id: String(at), at, agent: 'codex', target, outcome: { kind: 'terminal', handle: 'term_fixture' }, promptOutcome: 'handed-to-terminal', detail: 'fixture' })
 const result = (id: string, state: LaunchResult['state'], at?: number): LaunchResult => ({ id, todoId: todo.id, state, target, message: state, ...(at === undefined ? {} : { receipt: receipt(at) }) })
 
+test('a duplicate legacy ID does not assign launch history to either task card', () => {
+  const state = initialState()
+  state.todos = [todo, { ...todo, text: 'Same legacy ID in another list', list: 'other' }]
+  state.launches = [result('unknown', 'unknown')]
+  for (const task of state.todos) assert.equal(launchLine(state, task), '')
+})
+
 test('启动次数包含失败未知和导入结果，最近时间取最大receipt而非数组末项', () => {
   const state = initialState()
   state.prefs = { ...state.prefs, language: 'en' }

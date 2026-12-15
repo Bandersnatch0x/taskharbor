@@ -14,6 +14,7 @@ import { dayOf, nextDeadlineBoundary, validDay, validInstant } from '../core/dea
 import { shiftMonth } from '../core/calendar.ts'
 import { exportMarkdown, inboxInstructions } from '../core/transfer.ts'
 import { MAX_TRANSFER_BYTES, TRANSFER_CHUNK_UNITS, TRANSFER_INTERVAL_MS } from '../core/backup.ts'
+import type { RescuePreview } from '../core/rescue-backup.ts'
 import { DEFAULT_LIST, TODOS_KEY, type Todo } from '../core/types.ts'
 import type { ImportResult, Outcome } from '../protocol.ts'
 import { type TodoChange, type TodoUndo } from '../core/todo-changes.ts'
@@ -49,6 +50,8 @@ import { prepareBackupTransfer } from './panel-backup.ts'
 import { uploadImport } from './panel-import.ts'
 import { exportFileName } from './export-name.ts'
 import { isTaskFormScope, prepareTaskFormChange } from './task-form-change.ts'
+import { ambiguousLaunchHistory } from './launch.ts'
+import { translator } from '../core/i18n.ts'
 
 const PREFS_KEY = 'prefs'
 const DRAFT_KEY = 'draft'
@@ -499,10 +502,11 @@ const snapshotRequest = createSnapshotReader({
   read: async (id, offset) => unwrap(await ask(orca.plugin.request('backup.read', { id, offset })))
 })
 
-async function prepareBackup(): Promise<void> {
+async function prepareBackup(rescue = false): Promise<void> {
   if (state.transfer) return
   state.transfer = { kind: 'backup', processed: 0, total: 0 }
   state.preparedBackup = undefined
+  state.rescueBackup = undefined
   state.popover = null
   publish()
   try {
@@ -510,17 +514,23 @@ async function prepareBackup(): Promise<void> {
     if (closed) return
     const result = await prepareBackupTransfer({
       closed: () => closed,
-      prepare: async () => ask(orca.plugin.request('backup.prepare')),
+      prepare: async () => ask(rescue ? orca.plugin.request('backup.prepare', { rescue: true }) : orca.plugin.request('backup.prepare')),
       read: async (id, offset) => ask(orca.plugin.request('backup.read', { id, offset })),
       release: releaseTransfer,
       progress: async (processed, total) => transferProgress('backup', processed, total),
     })
     if (!result) return
-    if (!result.ok) return showToast('danger', '{error}', undefined, { error: result.error })
+    if (!result.ok) {
+      if (result.rescueAvailable) state.rescueBackup = 'available'
+      else showToast('danger', result.error)
+      return
+    }
     state.preparedBackup = result.source
+    if (rescue) state.rescueBackup = 'prepared'
   } finally {
     state.transfer = undefined
     publish()
+    if (state.rescueBackup) focusAction({ act: state.rescueBackup === 'available' ? 'backup-rescue' : 'backup-save' })
   }
 }
 
@@ -538,6 +548,7 @@ async function releaseTransfer(id: string): Promise<void> {
 
 async function openLaunch(todo: Todo): Promise<void> {
   if (todo.done || todo.archivedAt !== undefined) return
+  if (ambiguousLaunchHistory(state, todo.id)) return showToast('danger', 'This to-do ID is duplicated. No single record was changed.')
   if (state.row?.kind === 'edit') return showToast('neutral', 'Save or cancel your edit first.')
   const action = { kind: 'launch' as const, id: todo.id, form: formOf(todo), agent: state.prefs.agentKind, busy: true }
   state.popover = null
@@ -545,6 +556,10 @@ async function openLaunch(todo: Todo): Promise<void> {
   publish()
   await Promise.all([loadProjects(), loadLaunches()])
   if (state.row !== action) return
+  if (ambiguousLaunchHistory(state, todo.id)) {
+    closeTransientRow()
+    return showToast('danger', 'This to-do ID is duplicated. No single record was changed.')
+  }
   state.row = { ...action, form: defaultLaunchWorkspace(action.form, state.projects, state.focusedWorkspaceId), busy: false, result: state.launches.find(result => result.todoId === todo.id && result.state === 'unknown') }
   publish()
   host.querySelector<HTMLElement>('.launch-form .picker-trigger:not(:disabled), .launch-form [role="status"]')?.focus()
@@ -582,6 +597,7 @@ async function confirmLaunch(recover = false): Promise<void> {
 }
 
 async function openLaunchLocation(todo: Todo): Promise<void> {
+  if (ambiguousLaunchHistory(state, todo.id)) return
   const current = state.row?.kind === 'launch' && state.row.id === todo.id ? state.row.result : undefined
   const target = current?.target ?? state.launches.find(result => result.todoId === todo.id && result.state === 'unknown')?.target ?? todo.launch?.target ?? state.launches.filter(result => result.todoId === todo.id && result.receipt).at(-1)?.target
   if (!target) return
@@ -722,15 +738,37 @@ async function deleteCurrentList(): Promise<void> {
   }
 }
 
-async function importToWorker(source: string): Promise<Outcome<ImportResult>> {
+let resolveRescue: ((confirm: boolean) => void) | undefined
+
+function settleRescue(confirm: boolean): void {
+  resolveRescue?.(confirm && state.rescuePreview?.canRestore === true)
+  resolveRescue = undefined
+}
+
+async function previewAndImport(input: { source: string } | { transferId: string }, onPreview: () => void): Promise<Outcome<ImportResult> | undefined> {
+  const preview = await snapshotRequest<RescuePreview | null>(async () => unwrap(await ask(orca.plugin.request('import.preview', input))))
+  if (closed) return
+  if (!preview) return ask(orca.plugin.request('todo.import', input))
+  onPreview()
+  state.rescuePreview = preview
+  const confirmation = new Promise<boolean>(resolve => { resolveRescue = resolve })
+  publish()
+  const confirmed = await confirmation
+  state.rescuePreview = undefined
+  publish()
+  if (!confirmed || closed) return
+  return ask(orca.plugin.request('todo.import', { ...input, digest: preview.digest }))
+}
+
+async function importToWorker(source: string, onPreview: () => void): Promise<Outcome<ImportResult> | undefined> {
   return uploadImport({
     source,
     chunkSize: TRANSFER_CHUNK_UNITS,
     closed: () => closed,
-    direct: source => ask(orca.plugin.request('todo.import', { source })),
+    direct: source => previewAndImport({ source }, onPreview),
     begin: length => ask(orca.plugin.request('import.begin', { length })),
     append: (id, offset, chunk) => ask(orca.plugin.request('import.append', { id, offset, chunk })),
-    submit: transferId => ask(orca.plugin.request('todo.import', { transferId })),
+    submit: transferId => previewAndImport({ transferId }, onPreview),
     release: releaseTransfer,
     progress: (processed, total) => transferProgress('import', processed, total),
   })
@@ -741,13 +779,20 @@ async function importText(source: string): Promise<void> {
   if (new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) return showToast('danger', 'Import file exceeds the 16 MiB file limit.')
   state.transfer = { kind: 'import', processed: 0, total: source.length }
   publish()
+  let previewed = false
   try {
     await prefsQueue
     if (closed) return
-    const result = await importToWorker(source)
-    if (!result.ok) return showToast('danger', 'Could not import to-dos: {error}', undefined, { error: result.error })
+    const result = await importToWorker(source, () => { previewed = true })
+    if (!result) return
+    if (!result.ok) throw new Error(result.error)
     await refreshPrefs()
     await refreshTodos()
+    if (result.rescued) {
+      await loadLaunches()
+      if (state.activityOpen) await loadActivity()
+      return showToast('success', 'Rescue backup restored. Keep the file. This restore has no in-app undo.')
+    }
     if (result.activityCount || result.launchCount) {
       if (state.activityOpen) await loadActivity()
       return showToast('neutral', 'Imported {count} to-do(s), {activityCount} activity record(s), and {launchCount} launch record(s). Undo affects only added to-dos.', result.undo, { count: result.count, activityCount: result.activityCount ?? 0, launchCount: result.launchCount ?? 0 })
@@ -755,9 +800,12 @@ async function importText(source: string): Promise<void> {
     if (!result.count) return showToast('neutral', result.lists.length ? 'Imported {count} list(s).' : 'Nothing new in that file.', undefined, { count: result.lists.length })
     const label = result.count === 1 ? 'Imported {count} to-do.' : 'Imported {count} to-dos.'
     showToast('neutral', label, result.undo, { count: result.count })
+  } catch (error) {
+    if (!closed) showToast('danger', 'Could not import to-dos: {error}', undefined, { error: translator(state.prefs.language)(report(error)) })
   } finally {
     state.transfer = undefined
     publish()
+    if (previewed && !closed) focusAction({ act: 'import' })
   }
 }
 
@@ -1062,10 +1110,17 @@ function saveFile(name: string, mimeType: string, data: string): void {
 const transferCommands: Record<string, Command> = {
   'export-markdown': () => saveFile(exportFileName(currentList(state.prefs).title), 'text/markdown', exportMarkdown(state.todos, currentList(state.prefs))),
   'export-json': () => { void prepareBackup() },
+  'backup-rescue': () => { if (state.rescueBackup === 'available') void prepareBackup(true) },
   import: () => { state.popover = null; publish(); host.querySelector<HTMLInputElement>('#import-file')?.click() },
   'copy-inbox': () => { void copyInboxInstructions() },
-  'backup-save': () => { if (state.preparedBackup) saveFile('taskharbor-backup.json', 'application/json', state.preparedBackup) },
-  'backup-cancel': () => { state.preparedBackup = undefined; publish() },
+  'backup-save': () => {
+    if (!state.preparedBackup) return
+    const name = state.rescueBackup === 'prepared' ? `taskharbor-rescue-${new Date().toISOString().slice(0, 10)}.json` : 'taskharbor-backup.json'
+    saveFile(name, 'application/json', state.preparedBackup)
+  },
+  'backup-cancel': () => { state.preparedBackup = state.rescueBackup = undefined; publish(); focusAction({ act: 'export-json' }) },
+  'rescue-confirm': () => settleRescue(true),
+  'rescue-cancel': () => settleRescue(false),
   undo: ({ control }) => {
     const receipt = state.undoReceipts.find(item => item.token === control.dataset.value)
     if (!receipt) return
@@ -1230,6 +1285,7 @@ function dispose(): void {
   if (closed) return
   draftPersistence.stop()
   closed = true
+  settleRescue(false)
   session.stop()
   notices.stop()
   latestTodoRead++; prefsRead++; latestDirectory++; latestLaunchRead++; reviewRevision++; latestReminders++

@@ -8,6 +8,7 @@ import type { ReminderEntry } from '../core/reminders.ts'
 import type { TodoUndo } from '../core/todo-changes.ts'
 import type { LaunchPreview, LaunchResult } from '../core/launch.ts'
 import type { ActivityPage } from '../core/activity.ts'
+import type { RescuePreview } from '../core/rescue-backup.ts'
 import type { ReviewMetric, ReviewMode, ReviewPeriod, ReviewSnapshot } from '../core/review.ts'
 
 export * from '../core/prefs.ts'
@@ -141,6 +142,8 @@ export interface UiState {
   activityOpen: boolean
   activityBusy: boolean
   preparedBackup?: string
+  rescueBackup?: 'available' | 'prepared'
+  rescuePreview?: RescuePreview
   transfer?: { kind: 'backup' | 'import'; processed: number; total: number }
   confirmRemoved: Todo[] | null
   prefs: Prefs

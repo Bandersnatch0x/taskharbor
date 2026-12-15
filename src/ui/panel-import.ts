@@ -1,19 +1,21 @@
 import type { ImportResult, Outcome } from '../protocol.ts'
 
+type ImportTransferResult = Outcome<ImportResult> | undefined
+
 interface ImportTransferOptions {
   source: string
   chunkSize: number
   closed: () => boolean
-  direct: (source: string) => Promise<Outcome<ImportResult>>
+  direct: (source: string) => Promise<ImportTransferResult>
   begin: (length: number) => Promise<unknown>
   append: (id: string, offset: number, chunk: string) => Promise<unknown>
-  submit: (transferId: string) => Promise<Outcome<ImportResult>>
+  submit: (transferId: string) => Promise<ImportTransferResult>
   release: (id: string) => Promise<void>
   progress: (processed: number, total: number) => Promise<void>
 }
 
 /** Coordinates one panel import while keeping the temporary upload owned until release. */
-export async function uploadImport(options: ImportTransferOptions): Promise<Outcome<ImportResult>> {
+export async function uploadImport(options: ImportTransferOptions): Promise<ImportTransferResult> {
   if (options.closed()) throw new Error('Panel closed')
   if (options.source.length <= options.chunkSize) return options.direct(options.source)
 
@@ -56,7 +58,7 @@ export async function uploadImport(options: ImportTransferOptions): Promise<Outc
       }
     }
     if (options.closed()) throw new Error('Panel closed')
-    return options.submit(id)
+    return await options.submit(id)
   } finally {
     await options.release(id)
   }

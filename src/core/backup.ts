@@ -13,16 +13,24 @@ export const MAX_TRANSFER_BYTES = 16 * 1024 * 1024
 export const TRANSFER_CHUNK_UNITS = 8 * 1024
 export const DOWNLOAD_CHUNK_UNITS = 64 * 1024
 export const TRANSFER_INTERVAL_MS = 250
+export class DuplicateBackupIds extends Error {
+  constructor() { super('Invalid backup to-dos.') }
+}
 
 export function fullBackup(todos: readonly Todo[], lists: readonly ListName[], history: BackupHistory, at: number, preserved: readonly unknown[] = []): string {
   const legacy = JSON.parse(exportJson(todos, lists, at)) as Record<string, unknown>
   const source = JSON.stringify({ ...legacy, version: 2, preserved, activity: parseActivity(history.activity), launches: parseLaunchJournal(history.launches) }, null, 2)
-  backupHistory(source)
+  readBackupHistory(source, true)
   if (new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) throw new Error('The full backup exceeds the 16 MiB file limit. No history was truncated.')
+  if (new Set(todos.map(todo => todo.id)).size !== todos.length) throw new DuplicateBackupIds()
   return source
 }
 
 export function backupHistory(source: string): (BackupHistory & { preserved: unknown[] }) | undefined {
+  return readBackupHistory(source, false)
+}
+
+function readBackupHistory(source: string, forExport: boolean): (BackupHistory & { preserved: unknown[] }) | undefined {
   let raw: unknown
   try { raw = JSON.parse(source) } catch { return undefined }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -32,7 +40,7 @@ export function backupHistory(source: string): (BackupHistory & { preserved: unk
   if (backup.version === 1) return undefined
   if (!Array.isArray(backup.todos) || !Array.isArray(backup.lists) || !Array.isArray(backup.activity) || !Array.isArray(backup.launches)) throw new Error('Incomplete version 2 backup.')
   const todos = parseTodos(backup.todos)
-  if (!equal(todos, backup.todos) || new Set(todos.map(todo => todo.id)).size !== todos.length || todos.some(todo => !validId(todo.id))) throw new Error('Invalid backup to-dos.')
+  if (!equal(todos, backup.todos) || todos.some(todo => !validId(todo.id)) || (!forExport && new Set(todos.map(todo => todo.id)).size !== todos.length)) throw new Error('Invalid backup to-dos.')
   const lists = backup.lists as unknown[]
   const ids = new Set<string>()
   for (const item of lists) {

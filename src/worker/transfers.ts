@@ -28,6 +28,12 @@ export function transferBuffers<Result>(now: () => number, newId: () => string) 
   function offsetValid(offset: number, length: number): boolean {
     return Number.isSafeInteger(offset) && offset >= 0 && offset <= length
   }
+  function assembled(id: string) {
+    const entry = get(id)
+    if (entry.kind !== 'upload' || entry.source.length !== entry.length) throw new Error('Import is incomplete. Nothing was imported.')
+    if (new TextEncoder().encode(entry.source).length > MAX_TRANSFER_BYTES) throw new Error('Import exceeds the 16 MiB file limit.')
+    return entry
+  }
   return {
     snapshot<Value>(value: Value): Snapshot<Value> {
       const source = JSON.stringify(value)
@@ -54,10 +60,9 @@ export function transferBuffers<Result>(now: () => number, newId: () => string) 
       else if (entry.source.slice(offset, offset + chunk.length) !== chunk) throw new Error('Conflicting import chunk. Nothing was imported.')
       return { received: entry.source.length }
     },
+    uploadedSource(id: string): string { return assembled(id).source },
     commit(id: string, apply: (source: string) => Promise<Result>): Promise<Result> {
-      const entry = get(id)
-      if (entry.kind !== 'upload' || entry.source.length !== entry.length) throw new Error('Import is incomplete. Nothing was imported.')
-      if (new TextEncoder().encode(entry.source).length > MAX_TRANSFER_BYTES) throw new Error('Import exceeds the 16 MiB file limit.')
+      const entry = assembled(id)
       if (!entry.result) {
         entry.running = true
         entry.result = Promise.resolve().then(() => apply(entry.source)).finally(() => { entry.running = false })

@@ -10,8 +10,10 @@ import type { LaunchPreview, LaunchResult } from './core/launch.ts'
 import type { ActivityPage, ActivityQuery } from './core/activity.ts'
 import type { ReviewQuery, ReviewSnapshot } from './core/review.ts'
 import type { Snapshot, TransferRef } from './core/backup.ts'
+import type { RescuePreview } from './core/rescue-backup.ts'
 
-export interface ImportResult { count: number; lists: { id: string; title: string }[]; activityCount?: number; launchCount?: number; undo?: TodoUndo }
+export interface ImportResult { count: number; lists: { id: string; title: string }[]; activityCount?: number; launchCount?: number; undo?: TodoUndo; rescued?: true }
+type ImportInput = { source: string } | { transferId: string }
 
 export interface OrcaWorkspace {
   id: string
@@ -71,12 +73,13 @@ declare module 'orca' {
     'prefs.change': { input: { before: Prefs; after: Prefs }; output: Outcome }
     'todo.deleteList': { input: { id: string; title: string; todos: Todo[] }; output: Outcome<{ count: number; undo: TodoUndo }> }
     'todo.undo': { input: { token: string }; output: Outcome<{ restored: number }> }
-    'todo.import': { input: { source: string } | { transferId: string }; output: Outcome<ImportResult> }
+    'todo.import': { input: ImportInput & { digest?: string }; output: Outcome<ImportResult> }
+    'import.preview': { input: ImportInput; output: Outcome<Snapshot<RescuePreview | null>> }
     'todo.snapshot': { output: Snapshot<Todo[]> }
     'prefs.snapshot': { output: Snapshot<Prefs> }
     'activity.list': { input: ActivityQuery; output: Outcome<Snapshot<ActivityPage>> }
     'review.snapshot': { input: ReviewQuery; output: Outcome<Snapshot<ReviewSnapshot>> }
-    'backup.prepare': { output: Outcome<TransferRef> }
+    'backup.prepare': { input: { rescue: true } | undefined; output: Outcome<TransferRef> | { ok: false; error: string; rescueAvailable: true } }
     'backup.read': { input: { id: string; offset: number }; output: Outcome<{ chunk: string; next: number }> }
     'import.begin': { input: { length: number }; output: Outcome<TransferRef> }
     'import.append': { input: { id: string; offset: number; chunk: string }; output: Outcome<{ received: number }> }

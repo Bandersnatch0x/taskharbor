@@ -5,7 +5,7 @@ import { applyTodoChanges, applyTodoUndo, assertUniqueTodoWrites, patchBetween, 
 import { parseTodoChanges, undoToken } from './todo-input.ts'
 import { importFile, type ListName } from '../core/transfer.ts'
 import { validId } from '../core/binding.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { dayOf } from '../core/deadline.ts'
 import { DEFAULT_LIST, PREFS_KEY, TODOS_KEY, type Todo } from '../core/types.ts'
@@ -14,11 +14,12 @@ import { applyRemoval, parseRemovedTarget, removedWorkspace } from '../core/remo
 import { hostDirectory } from './directory.ts'
 import { checklistImport } from '../core/transfer.ts'
 import type { InboxFile } from './files.ts'
-import { mergePrefs, parsePrefs, type TodoList } from '../core/prefs.ts'
+import { DEFAULT_PREFS, mergePrefs, parsePrefs, type TodoList } from '../core/prefs.ts'
 import { ACTIVITY_KEY, activitiesBetween, activityPage, parseActivity, type Activity, type ActivityActor } from '../core/activity.ts'
 import { reviewSnapshot } from '../core/review.ts'
-import { durableWrites } from './writes.ts'
-import { backupHistory, DOWNLOAD_CHUNK_UNITS, fullBackup, MAX_TRANSFER_BYTES, mergeHistory } from '../core/backup.ts'
+import { durableWrites, WRITE_JOURNAL_KEY } from './writes.ts'
+import { backupHistory, DOWNLOAD_CHUNK_UNITS, DuplicateBackupIds, fullBackup, MAX_TRANSFER_BYTES, mergeHistory } from '../core/backup.ts'
+import { parseRescueBackup, rescueContents, summarizeRescue } from '../core/rescue-backup.ts'
 import { transferBuffers } from './transfers.ts'
 import { LAUNCHES_KEY, parseLaunchJournal, type StoredLaunch } from '../core/launch-journal.ts'
 
@@ -35,6 +36,10 @@ async function attempt<T extends object>(run: () => Promise<T>): Promise<Outcome
   try { return { ok: true, ...await run() } }
   catch (error) { return { ok: false, error: messageOf(error) } }
 }
+function rescueDigest(source: string): string {
+  // Hash the exact code units carried by direct and chunked requests.
+  return createHash('sha256').update(source, 'utf16le').digest('hex')
+}
 
 export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () => string) {
   let stopped = false
@@ -50,8 +55,12 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
 
   // Every change to the list is read, changed and written in turn, so a look at the inbox and
   // a look at the agents never write over each other.
-  function queued<T>(run: () => Promise<T>): Promise<T> {
-    const task = queue.then(async () => { await writes.recover(); return run() })
+  function queued<T>(run: () => Promise<T>, recover = true): Promise<T> {
+    const task = queue.then(async () => {
+      if (recover) await writes.recover()
+      else if (await orca.storage.get(WRITE_JOURNAL_KEY) != null) throw new Error('A pending storage write must be recovered before using a rescue backup.')
+      return run()
+    })
     queue = task.catch(() => undefined)
     return task
   }
@@ -208,11 +217,36 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
     const activity = parseActivity(await writes.read(ACTIVITY_KEY))
     return transfers.snapshot(reviewSnapshot(input, todos, activity, clock()))
   })))
-  orca.panels.handle('backup.prepare', () => attempt(() => queued(async () => {
-    const { todos, preserved } = await loadTodos()
-    return transfers.download(fullBackup(todos, parsePrefs(await writes.read(PREFS_KEY)).lists,
-      { activity: parseActivity(await writes.read(ACTIVITY_KEY)), launches: parseLaunchJournal(await writes.read(LAUNCHES_KEY)) }, clock(), preserved))
-  })))
+  async function readCollections() {
+    return {
+      todos: await writes.read(TODOS_KEY), prefs: await writes.read(PREFS_KEY),
+      activity: await writes.read(ACTIVITY_KEY), launches: await writes.read(LAUNCHES_KEY)
+    }
+  }
+  async function emptyRescueTarget(): Promise<boolean> {
+    const { todos, prefs, activity, launches } = await readCollections()
+    return !(todos as unknown[] | null)?.length && !(activity as unknown[] | null)?.length && !(launches as unknown[] | null)?.length &&
+      (prefs === null || (typeof prefs === 'object' && !Array.isArray(prefs) && Object.entries(prefs).every(([key, value]) =>
+        Object.hasOwn(DEFAULT_PREFS, key) && isDeepStrictEqual(value, DEFAULT_PREFS[key as keyof typeof DEFAULT_PREFS]))))
+  }
+  orca.panels.handle('backup.prepare', async input => {
+    try {
+      return await queued(async () => {
+        const raw = await readCollections()
+        const { todos, preserved } = parseTodosWithPreserved(raw.todos)
+        try {
+          const source = fullBackup(todos, parsePrefs(raw.prefs).lists,
+            { activity: parseActivity(raw.activity), launches: parseLaunchJournal(raw.launches) }, clock(), preserved)
+          if (input?.rescue) throw new Error('A rescue backup requires duplicate legacy to-do IDs.')
+          return { ok: true, ...transfers.download(source) } as const
+        } catch (error) {
+          if (!(error instanceof DuplicateBackupIds)) throw error
+          if (!input?.rescue) return { ok: false, error: error.message, rescueAvailable: true } as const
+          return { ok: true, ...transfers.download(JSON.stringify(rescueContents(raw))) } as const
+        }
+      }, false)
+    } catch (error) { return { ok: false, error: messageOf(error) } as const }
+  })
   orca.panels.handle('backup.read', input => attempt(async () => transfers.read(input?.id, input?.offset, DOWNLOAD_CHUNK_UNITS)))
   orca.panels.handle('import.begin', input => attempt(async () => transfers.upload(input?.length)))
   orca.panels.handle('import.append', input => attempt(async () => transfers.append(input?.id, input?.offset, input?.chunk)))
@@ -265,13 +299,37 @@ export function taskLedger(orca: OrcaWorkerApi, clock: () => number, newId: () =
     }, () => { undoReceipts.delete(token) }, 'undo')
     return { restored }
   }))
+  function importSourceOf(input: { source: string } | { transferId: string }): string {
+    if (!input || typeof input !== 'object') throw new Error('Invalid import file.')
+    if ('transferId' in input) return transfers.uploadedSource(input.transferId)
+    const { source } = input
+    if (typeof source !== 'string' || new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) throw new Error('Invalid import file or file exceeds 16 MiB.')
+    return source
+  }
+  orca.panels.handle('import.preview', input => attempt(async () => {
+    const source = importSourceOf(input)
+    const rescue = parseRescueBackup(source)
+    if (!rescue) return transfers.snapshot(null)
+    const canRestore = await queued(emptyRescueTarget, false)
+    return transfers.snapshot({ ...summarizeRescue(rescue), canRestore, digest: rescueDigest(source) })
+  }))
   orca.panels.handle('todo.import', input => attempt(async () => {
-    if (input && 'transferId' in input) return transfers.commit(input.transferId, importSource)
-    if (!input || !('source' in input)) throw new Error('Invalid import file.')
-    return importSource(input.source)
+    const source = importSourceOf(input)
+    const rescue = parseRescueBackup(source)
+    if (!rescue) {
+      if (input.digest !== undefined) throw new Error('Review this rescue backup again before restoring.')
+      return 'transferId' in input ? transfers.commit(input.transferId, importSource) : importSource(source)
+    }
+    if (!input.digest || input.digest !== rescueDigest(source)) throw new Error('Review this rescue backup again before restoring.')
+    const restore = () => queued(async (): Promise<ImportResult> => {
+      if (!await emptyRescueTarget()) throw new Error('A rescue backup requires an empty ledger. Nothing was restored.')
+      const launches = rescue.launches?.map(entry => ({ ...entry, imported: true, result: { ...entry.result, canRecover: false } })) ?? null
+      await writes.write({ todos: rescue.todos, prefs: rescue.prefs, activity: rescue.activity, launches } as never)
+      return { count: rescue.todos.length, lists: [], activityCount: rescue.activity?.length ?? 0, launchCount: launches?.length ?? 0, rescued: true }
+    }, false)
+    return 'transferId' in input ? transfers.commit(input.transferId, restore) : restore()
   }))
   async function importSource(source: string): Promise<ImportResult> {
-    if (typeof source !== 'string' || new TextEncoder().encode(source).length > MAX_TRANSFER_BYTES) throw new Error('Invalid import file or file exceeds 16 MiB.')
     const incoming = backupHistory(source)
     let count = 0
     let activityCount = 0

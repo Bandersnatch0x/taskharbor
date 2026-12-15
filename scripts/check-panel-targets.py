@@ -57,8 +57,17 @@ MOCK = """(() => {
           if(k==='backup.read') return {ok:true,...fixture.transfers.read(v.id,v.offset,64*1024)};
           if(k==='import.begin') return {ok:true,...fixture.transfers.upload(v.length)};
           if(k==='import.append') return {ok:true,...fixture.transfers.append(v.id,v.offset,v.chunk)};
+          if(k==='import.preview') {
+            const {parseRescueBackup,summarizeRescue}=await import('/src/core/rescue-backup.ts');
+            const source=v.transferId ? fixture.transfers.uploadedSource(v.transferId) : v.source;
+            const backup=parseRescueBackup(source);
+            if(!backup) return {ok:true,value:null};
+            fixture.previewedSource=source;
+            const canRestore=!(await orca.storage.get('todos'))?.length && !(await orca.storage.get('activity'))?.length;
+            return {ok:true,...fixture.transfers.snapshot({...summarizeRescue(backup),canRestore,digest:'previewed-rescue-file'})};
+          }
           if(k==='transfer.release') {fixture.transfers.release(v.id);return {ok:true};}
-          if(k==='todo.import') return await fixture.transfers.commit(v.transferId,source=>orca.plugin.request('todo.import',{source},true));
+          if(k==='todo.import') return await fixture.transfers.commit(v.transferId,source=>orca.plugin.request('todo.import',{source,digest:v.digest},true));
         } catch(error) {return {ok:false,error:error.message};}
       }
       if(k==='compose.take') return {pending:false};
@@ -127,14 +136,20 @@ MOCK = """(() => {
         catch(error) {return {ok:false,error:error.message};}
       }
       if(k==='backup.prepare') {
-        const {fullBackup}=await import('/src/core/backup.ts');
+        const {DuplicateBackupIds,fullBackup}=await import('/src/core/backup.ts');
+        const {rescueContents}=await import('/src/core/rescue-backup.ts');
         const {parsePrefs}=await import('/src/core/prefs.ts');
         const {parseTodosWithPreserved}=await import('/src/core/todo-decoder.ts');
+        const raw={todos:await orca.storage.get('todos'),prefs:await orca.storage.get('prefs'),activity:await orca.storage.get('activity'),launches:await orca.storage.get('launches')};
         try {
-          const {todos,preserved}=parseTodosWithPreserved(await orca.storage.get('todos'));
-          return {ok:true,...fixture.transfers.download(fullBackup(todos,parsePrefs(await orca.storage.get('prefs')).lists,{activity:await orca.storage.get('activity') || [],launches:await orca.storage.get('launches') || []},Date.now(),preserved))};
+          const {todos,preserved}=parseTodosWithPreserved(raw.todos);
+          return {ok:true,...fixture.transfers.download(fullBackup(todos,parsePrefs(raw.prefs).lists,raw,Date.now(),preserved))};
         }
-        catch(error) { return {ok:false,error:error.message}; }
+        catch(error) {
+          if(!(error instanceof DuplicateBackupIds)) return {ok:false,error:error.message};
+          if(!v?.rescue) return {ok:false,error:error.message,rescueAvailable:true};
+          return {ok:true,...fixture.transfers.download(JSON.stringify(rescueContents(raw)))};
+        }
       }
       if(k==='todo.keepRemoved') {
         const {patchBetween,applyTodoChanges} = await import('/src/core/todo-changes.ts');
@@ -192,6 +207,13 @@ MOCK = """(() => {
         fixture.pending++;
         try {
           if (fixture.writeError) return {ok:false,error:fixture.writeError};
+          if (v.digest) {
+            const {parseRescueBackup}=await import('/src/core/rescue-backup.ts');
+            if(v.digest!=='previewed-rescue-file' || v.source!==fixture.previewedSource) throw Error('Rescue confirmation did not match the preview');
+            const backup=parseRescueBackup(v.source);
+            for(const key of ['todos','prefs','activity','launches']) await orca.storage.set(key,backup[key]);
+            return {ok:true,rescued:true,count:backup.todos.length,lists:[]};
+          }
           const {applyTodoChanges} = await import('/src/core/todo-changes.ts');
           const {importFile} = await import('/src/core/transfer.ts');
           const {parseTodosWithPreserved} = await import('/src/core/todo-decoder.ts');
@@ -1312,6 +1334,62 @@ def check_activity_backup(page):
     print('PASS: 活动分页并转义；超过240 KiB的备份分块往返，每个请求小于64 KiB，独立点击保存，下载保留无法解码原文，恢复历史不改现有正文。')
 
 
+def check_rescue_backup(page):
+    page.goto(ORIGIN + '/panel/index.html')
+    button = lambda name: page.get_by_role('button', name=name, exact=True)
+    rows = [{'id': 'legacy', 'text': 'Old item\n' + 'Saved text ' * 800, 'done': False, 'createdAt': 1}] * 2
+    page.evaluate("row => orca.storage.set('todos', [row])", rows[0])
+    button('Backup').click()
+    expect(button('Save prepared backup')).to_be_visible()
+    expect(button('Save rescue backup')).to_have_count(0)
+    button('Cancel').click()
+    page.evaluate("rows => orca.storage.set('todos', rows)", rows)
+    button('Backup').click()
+    expect(button('Save rescue backup')).to_be_focused()
+    button('Save rescue backup').click()
+    button('Save prepared rescue file').click()
+    saved = page.evaluate('fixture.saved')
+    assert saved['suggestedName'].startswith('taskharbor-rescue-') and saved['suggestedName'].endswith('.json')
+    assert json.loads(saved['data'])['todos'] == rows
+    button('Cancel').click()
+
+    def choose_file():
+        page.locator('#import-file').set_input_files({
+            'name': saved['suggestedName'], 'mimeType': 'application/json', 'buffer': saved['data'].encode('utf-8')
+        })
+
+    dialog = page.get_by_role('dialog', name='Restore rescue backup')
+    choose_file()
+    expect(dialog.get_by_role('alert')).to_contain_text('requires an empty ledger')
+    expect(dialog.get_by_role('button', name='Restore backup')).to_have_count(0)
+    dialog.get_by_role('button', name='Close').click()
+    expect(button('Import')).to_be_focused()
+    assert page.evaluate("JSON.parse(sessionStorage.getItem('todos'))") == rows
+
+    page.evaluate("orca.storage.set('todos', [])")
+    choose_file()
+    expect(dialog).to_contain_text('legacy · 2 occurrences')
+    expect(dialog).to_contain_text('2 task records')
+    expect(dialog.get_by_role('button', name='Cancel')).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(dialog).not_to_be_visible()
+    expect(button('Import')).to_be_focused()
+    assert page.evaluate("JSON.parse(sessionStorage.getItem('todos'))") == []
+    assert not page.evaluate("fixture.calls.some(([kind]) => kind==='todo.import')")
+
+    choose_file()
+    dialog.get_by_role('button', name='Restore backup').click()
+    expect(page.get_by_text('Rescue backup restored.', exact=False)).to_be_visible()
+    assert page.evaluate("JSON.parse(sessionStorage.getItem('todos'))") == rows
+    assert page.evaluate('''() => {
+      const writes=fixture.calls.filter(([kind])=>kind==='todo.import');
+      const preview=fixture.calls.filter(([kind])=>kind==='import.preview').at(-1);
+      return writes.length===1 && preview[1].transferId===writes[0][1].transferId && writes[0][1].digest==='previewed-rescue-file';
+    }''')
+    expect(page.locator('[data-act="undo"]')).to_have_count(0)
+    print('PASS: 救援文件可见性、独立保存名、分块预览与确认绑定、键盘取消、焦点归还及非空拒绝。')
+
+
 def check_large_snapshot(page):
     page.goto(ORIGIN + '/panel/index.html')
     rows = [{'id': f'large-{index}', 'text': f'Task {index}\n' + 'body content ' * 1100, 'done': False, 'createdAt': index + 1} for index in range(80)]
@@ -2017,6 +2095,7 @@ def main(coverage=None):
             check_list_preferences(new_page('Asia/Tokyo'))
             check_target_attention(new_page('Asia/Tokyo'))
             check_activity_backup(new_page('Asia/Tokyo'))
+            check_rescue_backup(new_page('Asia/Tokyo'))
             check_large_snapshot(new_page('Asia/Tokyo'))
             check_chinese_secondary_flows(new_page('Asia/Tokyo'))
             check_chinese_feedback(new_page('Asia/Tokyo'))

@@ -3,6 +3,10 @@ import type { Todo } from '../core/types.ts'
 import type { UiState } from './state.ts'
 import { effectiveLanguage, translator } from '../core/i18n.ts'
 
+export function ambiguousLaunchHistory(state: UiState, id: string): boolean {
+  const first = state.todos.findIndex(todo => todo.id === id)
+  return state.todos.some((todo, index) => index > first && todo.id === id)
+}
 
 export function launchLine(state: UiState, todo: Todo): string {
   const t = translator(state.prefs.language)
@@ -11,6 +15,7 @@ export function launchLine(state: UiState, todo: Todo): string {
   const latest = attempts.reduce<typeof todo.launch>((latest, entry) => entry.receipt && (!latest || entry.receipt.at > latest.at) ? entry.receipt : latest, undefined)
   const receipt = todo.launch ?? latest
   if (!attempts.length && !receipt) return ''
+  if (ambiguousLaunchHistory(state, todo.id)) return ''
   const locale = effectiveLanguage(state.prefs.language, typeof navigator === 'undefined' ? 'en' : navigator.language)
   const count = attempts.length ? `<div class="binding-line launch-history">${t(attempts.length === 1 ? 'Started once' : 'Started {count} times', { count: attempts.length })}${latest ? ` · ${e(t('Latest {time}', { time: new Date(latest.at).toLocaleString(locale) }))}` : ''}</div>` : ''
   const failed = !unknown && attempts.at(-1)?.state === 'failed' ? attempts.at(-1) : undefined

@@ -10,18 +10,31 @@ import { targetAttention } from './attention.ts'
 import { scopeCascade } from './scope-markup.ts'
 import { showsTaskFilters, SORT_LABELS, SORTS, taskDataReady, type UiState, type View } from './state.ts'
 import { countsOf, scopedTodos, visibleTodos } from './task-query.ts'
+import { duplicateTodoGroups } from '../core/rescue-backup.ts'
 
 
 function ActivityCenter({ state }: { state: UiState }) {
   const t = translator(state.prefs.language)
   const locale = effectiveLanguage(state.prefs.language, typeof navigator === 'undefined' ? 'en' : navigator.language)
+  const groups = new Map(state.activityOpen ? duplicateTodoGroups(state.todos).map(({ id }) => [id, 0]) : [])
+  for (const result of state.launches) {
+    const count = groups.get(result.todoId)
+    if (count !== undefined) groups.set(result.todoId, count + 1)
+  }
   return <>{state.transfer ? <div role="status">{t(state.transfer.kind === 'backup' ? 'Preparing backup' : 'Importing')}… {state.transfer.total ? Math.floor(100 * state.transfer.processed / state.transfer.total) : 0}%</div>
-    : state.preparedBackup && <div role="status">{t('Backup snapshot ready: to-dos, lists, activity and launch history.')}<Action className="text-button" act="backup-save">{t('Save prepared backup')}</Action><Action className="text-button" act="backup-cancel">{t('Cancel')}</Action></div>}
+    : state.rescueBackup === 'available' ? <div role="status">{t('Duplicate legacy IDs prevented a full backup.')}
+      <p>{t('The rescue file contains full prompts and paths. Restore requires an empty ledger and has no in-app undo.')}</p>
+      <Action className="text-button" act="backup-rescue">{t('Save rescue backup')}</Action><Action className="text-button" act="backup-cancel">{t('Cancel')}</Action></div>
+    : state.preparedBackup && <div role="status">{t(state.rescueBackup === 'prepared' ? 'Rescue backup ready. Keep this file for recovery.' : 'Backup snapshot ready: to-dos, lists, activity and launch history.')}
+      <Action className="text-button" act="backup-save">{t(state.rescueBackup === 'prepared' ? 'Save prepared rescue file' : 'Save prepared backup')}</Action><Action className="text-button" act="backup-cancel">{t('Cancel')}</Action></div>}
     <section className="activity-center" aria-label={t('Activity history')}>
       <Action className="text-button" act="activity-toggle" aria-controls="activity-popover" aria-haspopup="dialog" aria-expanded={state.activityOpen}>{t('Activity history')}</Action>
       {state.activityOpen && <div className="center-popover" id="activity-popover" popover="manual" role="dialog" aria-label={t('Activity history')}>
         <div className="center-heading"><strong>{t('Activity history')}</strong><span className="grow" /><Tool act="activity-refresh" name="refresh" label={t('Refresh')} disabled={state.activityBusy} /><Tool act="activity-toggle" name="close" label={t('Close')} /></div>
+        {groups.size > 0 && <ul aria-label={t('Duplicate legacy IDs')}>{[...groups].map(([id, count]) =>
+          <li key={id}>{t('Legacy ID {id} · {count} launch records', { id, count })}</li>)}</ul>}
         <ul>{state.activity.items.length ? state.activity.items.map(event => <li key={event.id}><strong>{event.title}</strong><div>{t(event.kind.replaceAll('_', ' '))} · {t(event.actor)} · {new Date(event.at).toLocaleString(locale)}</div>
+          {groups.has(event.todoId) && <div>{t('Legacy ID group {id}', { id: event.todoId })}</div>}
           <div>{state.prefs.lists.find(list => list.id === event.list)?.title ?? event.list}{event.binding && ` · ${event.binding.projectName} · ${event.binding.hostId}`}</div>{event.detail && <div>{event.detail}</div>}</li>) : <li>{t('No activity recorded yet.')}</li>}</ul>
         {state.activity.next && <Action className="text-button" act="activity-more" disabled={state.activityBusy}>{t('Older activity')}</Action>}{state.activityBusy && <div role="status">{t('Loading activity…')}</div>}
       </div>}
