@@ -59,7 +59,7 @@
   "src/ui/panel-snapshot.ts": "1683086112b82e18f3ce8cb6ec9695ab959d60f3da50fb2ee7fdab2b0b9e4cc6",
   "src/ui/panel-summary.tsx": "b50800758022212b560205ea7ef4faf5853a4a8de73f6e2599ee83fe3f011ea3",
   "src/ui/preference-actions.ts": "85732329394dd7e185eae0ecbe1ecd7a78e6933cf214b798136a3a31f2e6c130",
-  "src/ui/quick-entry.ts": "0fe821e1bd70922202f6b9bc51ab9cb63e2296bfb1bd05429bffadfb1da62ed4",
+  "src/ui/quick-entry.ts": "f628d42a1368869c3c579b1fb2182192307bc2892bba2f66a72ed9787f37459c",
   "src/ui/review.ts": "a0f3ed0e59f474ad8736eec9ff8df9bb0af6e9ff2eac4076026707135c959893",
   "src/ui/scope-markup.ts": "72fb5eebd631143847f8cf3d7c2dcad8aee362ae414d96b4b4444448b9a83c0e",
   "src/ui/scope.ts": "f4c3aa473c3a2c53acff80786205b93e2e6a39b480a81442a3aef3691a70f206",

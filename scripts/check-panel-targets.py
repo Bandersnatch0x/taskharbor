@@ -2094,7 +2094,7 @@ def check_panel_information(page):
 
 
 def check_quick_entry(page):
-    page.clock.set_fixed_time(datetime(2026, 12, 16, 10, tzinfo=timezone.utc))
+    page.clock.set_fixed_time(datetime(2026, 12, 16, 15, 55, tzinfo=timezone.utc))
     page.goto(ORIGIN + '/panel/index.html')
     page.evaluate('''() => {
         sessionStorage.setItem('draft', JSON.stringify({text:'Keep this draft'}));
@@ -2108,10 +2108,17 @@ def check_quick_entry(page):
     dialog.get_by_role('button', name='Quick entry', exact=True).click(timeout=1500)
     source = dialog.get_by_role('textbox', name='Quick entry text')
     expect(source).to_be_focused()
+    due = dialog.get_by_label('Due time')
+    source.fill('核对 星期天')
+    expect(due).to_have_value('2026-12-20')
+    source.fill('核对 晚上12:00')
+    expect(due).to_have_value('2026-12-17T00:00')
+    source.fill('核对 星期天 晚上12:30')
+    expect(due).to_have_value('2026-12-21T00:30')
     source.fill('Record login tomorrow 18:00 #bug !high @web /workspace fix ~2h remind 15m')
     expect(title).to_have_value('Record login ~2h')
     expect(dialog.get_by_text('Kept in text: ~2h', exact=True)).to_be_visible()
-    expect(dialog.get_by_label('Due time')).to_have_value('2026-12-17T18:00')
+    expect(due).to_have_value('2026-12-17T18:00')
     tags = dialog.get_by_role('textbox', name='Tags', exact=True)
     tags.fill('manual edit')
     source.fill('Record login again tomorrow 18:00 #bug !high @web /workspace fix ~2h remind 15m')
@@ -2157,7 +2164,7 @@ def check_quick_entry(page):
     assert todo['completionPolicy'] == 'manual'
     assert page.evaluate('JSON.parse(sessionStorage.draft).text') == 'Keep this draft'
     assert page.evaluate('!fixture.calls.some(([kind])=>kind.startsWith("launch.") && kind!=="launch.list")')
-    print('PASS: 快速录入预览、跨主机候选、手改、切换和取消零写入、IME 与重复确认防护。')
+    print('PASS: 快速录入星期天与晚上12点、跨主机候选、手改、切换和取消零写入、IME 与重复确认防护。')
 
 
 def check_quick_entry_dst(page):

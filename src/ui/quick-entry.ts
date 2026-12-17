@@ -20,9 +20,10 @@ export type QuickEntry = {
   references: Reference[]
 }
 
+type ClockTime = { time: string; nextDay: boolean }
 type Marker = { kind: 'target' | 'workspace' | 'tag'; value: string } |
   { kind: 'priority'; value: Priority } | { kind: 'reminder'; value: number } |
-  { kind: 'deadline'; day?: string; time?: string } | { kind: 'unknown' }
+  { kind: 'deadline'; day?: string; clock?: ClockTime } | { kind: 'unknown' }
 
 const RELATIVE_DAYS: Record<string, number> = {
   今天: 0, 明天: 1, 后天: 2, today: 0, tomorrow: 1, 'day after tomorrow': 2
@@ -37,14 +38,14 @@ function dateToken(value: string, today: string): string | undefined {
   if (Object.hasOwn(RELATIVE_DAYS, value)) return addDays(today, RELATIVE_DAYS[value])
   const weekday = WEEKDAYS.exec(value)
   if (!weekday) return
-  const wanted = weekday[2] ? '一二三四五六日天'.indexOf(weekday[2]) % 7 :
+  const wanted = weekday[2] ? '一二三四五六日'.indexOf(weekday[2] === '天' ? '日' : weekday[2]) :
     ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].indexOf(weekday[4].slice(0, 3))
   const current = (new Date(today + 'T00:00Z').getUTCDay() + 6) % 7
   const delta = wanted - current
   return addDays(today, weekday[1] || weekday[3] || delta < 0 ? delta + 7 : delta)
 }
 
-function clockToken(value: string): string | undefined {
+function clockToken(value: string): ClockTime | undefined {
   const match = CLOCK.exec(value)
   if (!match) return
   const [, prefix, rawHour, rawMinute, suffix] = match
@@ -53,8 +54,11 @@ function clockToken(value: string): string | undefined {
   const minute = Number(rawMinute ?? '00')
   const period = prefix || suffix
   if (minute > 59 || (period ? hour < 1 || hour > 12 : hour > 23)) return
-  const hours = period ? hour % 12 + (['下午', '晚上', 'pm'].includes(period) ? 12 : 0) : hour
-  return String(hours).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
+  const nextDay = prefix === '晚上' && hour === 12
+  const afternoon = !nextDay && ['下午', '晚上', 'pm'].includes(period)
+  const hours = period ? hour % 12 + (afternoon ? 12 : 0) : hour
+  const time = String(hours).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
+  return { time, nextDay }
 }
 
 function markerOf(token: string, today: string): Marker | undefined {
@@ -76,13 +80,13 @@ function markerOf(token: string, today: string): Marker | undefined {
   }
   const day = dateToken(folded, today)
   if (day && validDay(day)) return { kind: 'deadline', day }
-  const time = clockToken(folded)
-  if (time) return { kind: 'deadline', time }
+  const clock = clockToken(folded)
+  if (clock) return { kind: 'deadline', clock }
   const combined = LOCAL_DATE_CLOCK.exec(folded)
   if (combined) {
     const combinedDay = dateToken(combined[1].replace(/t$/, ''), today)
-    const combinedTime = clockToken(combined[2].trim())
-    if (validDay(combinedDay) && combinedTime) return { kind: 'deadline', day: combinedDay, time: combinedTime }
+    const combinedClock = clockToken(combined[2].trim())
+    if (validDay(combinedDay) && combinedClock) return { kind: 'deadline', day: combinedDay, clock: combinedClock }
   }
   if (/^\S+$/.test(token) && /^(?:[#@!~\/]|提前|(?:今天|明天|后天|下?周|上午|下午|晚上)\S|\d{4}-\d{2}-\d{2}|\d{1,2}:)/.test(token)) return { kind: 'unknown' }
 }
@@ -127,7 +131,7 @@ export function parseQuickEntry(source: string, now: number, state: DirectorySta
   }
   suffix.reverse()
   let day: string | undefined
-  let time: string | undefined
+  let clock: ClockTime | undefined
   let priority: Priority | undefined
   let reminder: { index: number; value: number } | undefined
   const tags: string[] = []
@@ -150,9 +154,9 @@ export function parseQuickEntry(source: string, now: number, state: DirectorySta
         priority = marker.value
         return
       case 'deadline':
-        if ((day && marker.day) || (time && marker.time)) break
+        if ((day && marker.day) || (clock && marker.clock)) break
         day ??= marker.day
-        time ??= marker.time
+        clock ??= marker.clock
         return
       case 'reminder':
         if (reminder) break
@@ -161,8 +165,9 @@ export function parseQuickEntry(source: string, now: number, state: DirectorySta
     }
     kept.add(index)
   })
-  if (time) {
-    let local = (day ?? today) + 'T' + time
+  if (clock) {
+    const { time, nextDay } = clock
+    let local = (day && nextDay ? addDays(day, 1) : (day ?? today)) + 'T' + time
     const instants = localInstants(local)
     if (!day && instants.length && instants.every(at => at <= now)) local = addDays(today, 1) + 'T' + time
     form.deadline = chooseTime(local)

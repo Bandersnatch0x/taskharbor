@@ -35,6 +35,63 @@ test('quick entry rolls a bare time across midnight and retains explicit past da
   assert.deepEqual(parse('Review 下周一').form.deadline, { kind: 'day', day: '2026-12-21' })
 })
 
+const monday = new Date(2026, 11, 21, 10).getTime()
+
+for (const [at, sunday, nextSunday] of [
+  [now, '2026-12-20', '2026-12-27'],
+  [monday, '2026-12-27', '2027-01-03']
+] as const) {
+  for (const [token, day] of [
+    ['周天', sunday], ['星期天', sunday], ['下周天', nextSunday], ['下星期天', nextSunday]
+  ]) {
+    test(`quick entry resolves ${token} to ${day}`, () => {
+      assert.deepEqual(parse(`Review ${token}`, at).form.deadline, { kind: 'day', day })
+    })
+  }
+}
+
+test('quick entry preserves all weekday mappings in Chinese and English', () => {
+  const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+  const fromWednesday = ['2026-12-21', '2026-12-22', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']
+  const nextWeek = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27']
+  weekdays.forEach((weekday, i) => {
+    const zh = '一二三四五六日'[i]
+    for (const token of [`周${zh}`, `星期${zh}`, weekday, weekday.slice(0, 3)]) {
+      assert.deepEqual(parse(`Review ${token}`).form.deadline, { kind: 'day', day: fromWednesday[i] }, token)
+    }
+    for (const token of [`下周${zh}`, `下星期${zh}`, `next ${weekday}`, `next ${weekday.slice(0, 3)}`]) {
+      assert.deepEqual(parse(`Review ${token}`).form.deadline, { kind: 'day', day: nextWeek[i] }, token)
+    }
+  })
+})
+
+for (const [at, token, local] of [
+  [now, '晚上12:00', '2026-12-17T00:00'],
+  [now, '晚上12:30', '2026-12-17T00:30'],
+  [monday, '晚上12:30', '2026-12-22T00:30'],
+  [new Date(2026, 11, 17, 0, 15).getTime(), '晚上12:30', '2026-12-17T00:30'],
+  [now, '2026-12-17 晚上12:00', '2026-12-18T00:00'],
+  [now, '明天晚上12:30', '2026-12-18T00:30'],
+  [now, '2026-12-31T晚上12:30', '2027-01-01T00:30'],
+  [now, '2026-12-15 晚上12', '2026-12-16T00:00']
+] as const) {
+  test(`quick entry parses ${token} as midnight at ${local}`, () => {
+    const { deadline } = parse(`Review ${token}`, at).form
+    assert.equal(deadline.kind === 'instant' && localMinute(deadline.at), local)
+  })
+}
+
+test('quick entry preserves existing noon, midnight and evening aliases', () => {
+  for (const [token, time] of [
+    ['上午12', '00:00'], ['下午12', '12:00'], ['12am', '00:00'], ['12pm', '12:00'], ['晚上8', '20:00']
+  ]) {
+    const bare = parse(`Review ${token}`).form.deadline
+    assert.equal(bare.kind === 'instant' && localMinute(bare.at), `2026-12-17T${time}`, token)
+    const dated = parse(`Review 今天 ${token}`).form.deadline
+    assert.equal(dated.kind === 'instant' && localMinute(dated.at), `2026-12-16T${time}`, token)
+  }
+})
+
 test('quick entry preserves pasted multiline text, embedded markers and unsupported values', () => {
   for (const source of ['Document 2026-12-17 #issue @inbox in this sentence', 'Check @inbox\n#bug 今天18:00', 'Check path/#bug a@inbox']) {
     const result = parse(source)

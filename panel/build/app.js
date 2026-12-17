@@ -12835,7 +12835,7 @@ function co(e, t) {
 	if (Object.hasOwn(ro, e)) return De(t, ro[e]);
 	let n = io.exec(e);
 	if (!n) return;
-	let r = (n[2] ? "一二三四五六日天".indexOf(n[2]) % 7 : [
+	let r = (n[2] ? "一二三四五六日".indexOf(n[2] === "天" ? "日" : n[2]) : [
 		"mon",
 		"tue",
 		"wed",
@@ -12853,12 +12853,15 @@ function lo(e) {
 	if (!i && !n && !a || n && a) return;
 	let o = Number(r), s = Number(i ?? "00"), c = n || a;
 	if (s > 59 || (c ? o < 1 || o > 12 : o > 23)) return;
-	let l = c ? o % 12 + ([
+	let l = n === "晚上" && o === 12, u = !l && [
 		"下午",
 		"晚上",
 		"pm"
-	].includes(c) ? 12 : 0) : o;
-	return String(l).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+	].includes(c), d = c ? o % 12 + (u ? 12 : 0) : o;
+	return {
+		time: String(d).padStart(2, "0") + ":" + String(s).padStart(2, "0"),
+		nextDay: l
+	};
 }
 function uo(e, t) {
 	let n = e.toLowerCase(), r = /^\/workspace (\S+)$/i.exec(e);
@@ -12897,7 +12900,7 @@ function uo(e, t) {
 	let o = lo(n);
 	if (o) return {
 		kind: "deadline",
-		time: o
+		clock: o
 	};
 	let s = oo.exec(n);
 	if (s) {
@@ -12905,7 +12908,7 @@ function uo(e, t) {
 		if (Te(e) && n) return {
 			kind: "deadline",
 			day: e,
-			time: n
+			clock: n
 		};
 	}
 	if (/^\S+$/.test(e) && /^(?:[#@!~\/]|提前|(?:今天|明天|后天|下?周|上午|下午|晚上)\S|\d{4}-\d{2}-\d{2}|\d{1,2}:)/.test(e)) return { kind: "unknown" };
@@ -12985,8 +12988,8 @@ function V(e, t, n) {
 				u = t.value;
 				return;
 			case "deadline":
-				if (c && t.day || l && t.time) break;
-				c ??= t.day, l ??= t.time;
+				if (c && t.day || l && t.clock) break;
+				c ??= t.day, l ??= t.clock;
 				return;
 			case "reminder":
 				if (d) break;
@@ -12998,8 +13001,8 @@ function V(e, t, n) {
 		}
 		p.add(i);
 	}), l) {
-		let e = (c ?? i) + "T" + l, n = ke(e);
-		!c && n.length && n.every((e) => e <= t) && (e = De(i, 1) + "T" + l), h.deadline = Ae(e), h.remindBeforeMinutes = d?.value;
+		let { time: e, nextDay: n } = l, r = (c && n ? De(c, 1) : c ?? i) + "T" + e, a = ke(r);
+		!c && a.length && a.every((e) => e <= t) && (r = De(i, 1) + "T" + e), h.deadline = Ae(r), h.remindBeforeMinutes = d?.value;
 	} else c && (h.deadline = {
 		kind: "day",
 		day: c
