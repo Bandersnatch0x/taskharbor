@@ -4,7 +4,7 @@
 <p align="center"><strong>把任务放回正确的工作区，把 Agent 结果交给人验收。</strong></p>
 <p align="center">Orca 本地任务插件 · 中文 / English · MIT</p>
 <p align="center">
-  <img alt="TaskHarbor v0.0.5-preview" src="https://img.shields.io/badge/version-v0.0.5--preview-365f50?style=flat-square" />
+  <img alt="TaskHarbor v0.0.6-preview" src="https://img.shields.io/badge/version-v0.0.6--preview-365f50?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-365f50?style=flat-square" /></a>
   <a href="docs/README.md"><img alt="Documentation" src="https://img.shields.io/badge/docs-guide-365f50?style=flat-square" /></a>
 </p>
@@ -13,7 +13,7 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 
 ![TaskHarbor 任务与人工验收](assets/taskharbor-panel.png)
 
-> **0.0.5 已发布。** 插件索引与部分真实宿主验收项仍在跟进，详见[宿主验收](docs/HOST-ACCEPTANCE.md)。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
+> **0.0.6 发布候选。** 当前已发布版本为 0.0.5。截图使用隔离视觉夹具和虚构数据。生成方式和图片指纹见[截图回执](docs/SCREENSHOT-RECEIPT.json)。
 
 ## 功能
 
@@ -25,6 +25,8 @@ TaskHarbor 在 Orca 侧边栏管理任务、工作区、期限和 Agent 结果�
 | 回顾和恢复 | 月历、活动日报/周报、Markdown 与 JSON 导出、备份、导入和失败恢复 |
 
 从 Orca 命令面板可直达今天到期的任务、待验收队列和回顾。重复旧任务 ID 阻止普通完整备份时，可保存救援备份，并在空台账中确认恢复。
+
+0.0.6 在新增弹窗中提供「快速录入」。输入 `修复登录跳转 明天18:00 #bug !高 提前15m`，编辑预览后确认创建。列表、项目和工作区候选需手动选择。估时标记如 `~2h` 保留在任务文字中并显示提示。语法和字段规则见[交互设计](docs/DESIGN.md#快速录入)。
 
 底部状态栏显示 **TaskHarbor**：空列表显示 Ready，开放任务显示计数；待验收、紧急、临近期限、逾期有文字提示。读取失败显示 Unavailable。点击打开任务面板。
 
@@ -55,7 +57,7 @@ orca plugin check ./taskharbor-plugin
 orca plugin install ./taskharbor-plugin
 ```
 
-在 Orca 插件列表启用并打开 TaskHarbor。添加任务，选择项目和期限；快捷键 **Ctrl / ⌘ + Alt + /** 打开新增表单。安装身份以 Orca 回执为准。
+在 Orca 插件列表启用并打开 TaskHarbor。点击「添加」或按 **Ctrl / ⌘ + Alt + /** 打开新增表单。使用 0.0.6 本地候选时，可切换到「快速录入」。安装身份以 Orca 回执为准。
 
 新插件使用独立存储；按[迁移说明](docs/TASKHARBOR-MIGRATION.md)导入旧数据前，先导出备份。
 

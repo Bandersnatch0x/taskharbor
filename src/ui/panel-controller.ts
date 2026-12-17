@@ -419,7 +419,7 @@ function submitForm(scope: string): void {
   const row = state.row
   const editing = row?.kind === 'edit' ? { id: row.id, before: row.before } : undefined
   const plan = prepareTaskFormChange(scope, formIn(scope), state.todos, editing, () => ({
-    id: newId(), now: Date.now(), list: state.prefs.list
+    id: newId(), now: Date.now(), list: scope === 'add' && state.quick ? state.quick.list : state.prefs.list
   }))
   if (plan.kind === 'invalid') return
   if (plan.kind === 'stale') {
@@ -856,7 +856,7 @@ function openComposer(): void {
   if (!session.openAdd()) return
   void loadProjects()
   publish()
-  focusField('task-title', 'add')
+  focusField(state.quick ? 'quick-source' : 'task-title', 'add')
 }
 
 function selectCalendarDay(day: string, focus = false): void {
@@ -953,6 +953,24 @@ const formCommands: Record<string, Command> = {
   'calendar-add': openComposer,
   'form-submit': ({ scope }) => submitForm(scope),
   'form-cancel': ({ scope }) => closeForm(scope),
+  'quick-toggle': () => {
+    if (!session.toggleQuick(Date.now())) return
+    publish()
+    focusField(state.quick ? 'quick-source' : 'task-title', 'add')
+  },
+  'quick-choice': ({ control }) => {
+    if (!(control instanceof HTMLSelectElement)) return
+    session.quickChoice(Number(control.dataset.quickReference), control.value)
+    publish()
+    const next = host.querySelector<HTMLElement>('select[data-quick-reference]:not(:disabled)')
+    if (next) next.focus()
+    else focusField('task-title', 'add')
+  },
+  'quick-list': ({ control }) => {
+    if (!(control instanceof HTMLSelectElement)) return
+    session.quickList(control.value)
+    publish()
+  },
   'dialog-close': ({ scope }) => { if (scope) closeForm(scope); else dismissRow() },
   'row-close': dismissRow,
   'edit': ({ task }) => editTask(task),
@@ -1225,7 +1243,13 @@ const events: PanelEvents = {
     return () => { protectedNodes[kind].delete(node) }
   },
   action: (name, control) => { if (!closed) dispatch(name, control) },
-  input: field => { if (!closed) handlePanelInput(field, inputContext) },
+  input: field => {
+    if (closed) return
+    if (field.dataset.input === 'quick-source') {
+      session.quickSource(field.value)
+      publish()
+    } else handlePanelInput(field, inputContext)
+  },
   key: event => { if (!closed) keyboard(event) },
   backdrop: outside,
   rename: endRename,

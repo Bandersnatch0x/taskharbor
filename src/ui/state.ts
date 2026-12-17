@@ -10,6 +10,7 @@ import type { LaunchPreview, LaunchResult } from '../core/launch.ts'
 import type { ActivityPage } from '../core/activity.ts'
 import type { RescuePreview } from '../core/rescue-backup.ts'
 import type { ReviewMetric, ReviewMode, ReviewPeriod, ReviewSnapshot } from '../core/review.ts'
+import type { QuickEntry } from './quick-entry.ts'
 
 export * from '../core/prefs.ts'
 
@@ -159,6 +160,7 @@ export interface UiState {
   coverage: Directory['coverage']
   /** The form for a new task, when the header's + opened it. */
   adding: boolean
+  quick?: QuickEntry
   draft: TaskForm
   savingForms: ('add' | 'edit')[]
   row: RowAction | null

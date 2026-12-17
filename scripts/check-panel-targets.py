@@ -2,6 +2,7 @@
 import json
 import runpy
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
@@ -2092,6 +2093,99 @@ def check_panel_information(page):
     print('PASS: 信息分区、原生进度、正文双击边界、引用保护、文件工具及因果空态经生产bundle验证。')
 
 
+def check_quick_entry(page):
+    page.clock.set_fixed_time(datetime(2026, 12, 16, 10, tzinfo=timezone.utc))
+    page.goto(ORIGIN + '/panel/index.html')
+    page.evaluate('''() => {
+        sessionStorage.setItem('draft', JSON.stringify({text:'Keep this draft'}));
+        sessionStorage.setItem('prefs', JSON.stringify({list:'default',lists:[{id:'default',title:'Inbox'},{id:'web-list',title:'web'}]}));
+    }''')
+    page.reload()
+    page.get_by_role('button', name='New to-do', exact=True).click()
+    dialog = page.locator('dialog.task-dialog[open]')
+    title = dialog.get_by_role('textbox', name='Task title', exact=True)
+    expect(title).to_have_value('Keep this draft')
+    dialog.get_by_role('button', name='Quick entry', exact=True).click(timeout=1500)
+    source = dialog.get_by_role('textbox', name='Quick entry text')
+    expect(source).to_be_focused()
+    source.fill('Record login tomorrow 18:00 #bug !high @web /workspace fix ~2h remind 15m')
+    expect(title).to_have_value('Record login ~2h')
+    expect(dialog.get_by_text('Kept in text: ~2h', exact=True)).to_be_visible()
+    expect(dialog.get_by_label('Due time')).to_have_value('2026-12-17T18:00')
+    tags = dialog.get_by_role('textbox', name='Tags', exact=True)
+    tags.fill('manual edit')
+    source.fill('Record login again tomorrow 18:00 #bug !high @web /workspace fix ~2h remind 15m')
+    expect(tags).to_have_value('bug')
+    submit = dialog.get_by_role('button', name='Create to-do', exact=True)
+    expect(submit).to_be_disabled()
+    project = dialog.get_by_role('combobox', name='@web', exact=True)
+    expect(project.locator('option', has_text='ssh:build')).to_have_count(1)
+    project.select_option(label='List: web')
+    workspace = dialog.get_by_role('combobox', name='/workspace fix', exact=True)
+    expect(workspace.locator('option', has_text='local')).to_have_count(1)
+    workspace.select_option(label='Keep as text')
+    title.fill('Edited title')
+    dialog.get_by_role('button', name='Structured form', exact=True).click()
+    expect(title).to_have_value('Keep this draft')
+    dialog.get_by_role('button', name='Quick entry', exact=True).click()
+    source.fill('Discard this !low')
+    page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
+    assert page.evaluate('JSON.parse(sessionStorage.draft).text') == 'Keep this draft'
+    assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 0
+    page.evaluate('fixture.post("compose")')
+    expect(title).to_be_focused()
+    dialog.get_by_role('button', name='Quick entry', exact=True).click()
+    source.fill('Record login tomorrow 18:00 #bug !high @web /workspace fix remind 15m')
+    project.select_option(label='List: web')
+    workspace.select_option(label='web › remote fix (fix) · ssh:build')
+    title.fill('Edited title')
+    title.evaluate("""el=>el.dispatchEvent(new KeyboardEvent('keydown',
+        {key:'Enter',ctrlKey:true,isComposing:true,bubbles:true,cancelable:true}))""")
+    assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 0
+    page.evaluate('() => { fixture.writeGate=new Promise(resolve=>fixture.releaseWrite=resolve); }')
+    submit.evaluate('el=>{el.click();el.click()}')
+    page.wait_for_function('fixture.pending > 0')
+    dialog.locator('[data-input="task-title"]').dispatch_event('keydown', {'key': 'Enter', 'ctrlKey': True})
+    assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 1
+    page.evaluate('fixture.releaseWrite()')
+    expect(dialog).to_have_count(0)
+    todo = page.evaluate('JSON.parse(sessionStorage.todos)[0]')
+    assert (todo['text'], todo['list'], todo['priority'], todo['tags'], todo['remindBeforeMinutes']) == (
+        'Edited title', 'web-list', 'high', ['bug'], 15)
+    assert (todo['binding']['hostId'], todo['binding']['workspaceId']) == ('ssh:build', 'w')
+    assert todo['completionPolicy'] == 'manual'
+    assert page.evaluate('JSON.parse(sessionStorage.draft).text') == 'Keep this draft'
+    assert page.evaluate('!fixture.calls.some(([kind])=>kind.startsWith("launch.") && kind!=="launch.list")')
+    print('PASS: 快速录入预览、跨主机候选、手改、切换和取消零写入、IME 与重复确认防护。')
+
+
+def check_quick_entry_dst(page):
+    page.clock.set_fixed_time(datetime(2026, 1, 1, 10, tzinfo=timezone.utc))
+    page.goto(ORIGIN + '/panel/index.html')
+    page.evaluate("sessionStorage.setItem('prefs', JSON.stringify({language:'zh-CN'}))")
+    page.reload()
+    page.locator('[data-act="add-toggle"]').first.click()
+    dialog = page.locator('dialog.task-dialog[open]')
+    dialog.get_by_role('button', name='快速录入', exact=True).click()
+    source = dialog.get_by_role('textbox', name='快速录入文本')
+    submit = dialog.get_by_role('button', name='确认创建待办', exact=True)
+    source.fill('测试 2026-03-08 02:30 提前15m')
+    expect(dialog.locator('[data-input="deadline-local"]')).to_have_attribute('aria-invalid', 'true')
+    expect(submit).to_be_disabled()
+    source.fill('测试 2026-11-01 01:30 提前15m')
+    expect(submit).to_be_disabled()
+    pick_value(dialog, 'deadline-offset', str(int(datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc).timestamp() * 1000)))
+    expect(submit).to_be_enabled()
+    source.fill('核对 昨天不能解析 2025-12-31')
+    expect(dialog.get_by_text('此期限已过。', exact=True)).to_be_visible()
+    expect(submit).to_be_enabled()
+    dialog.locator('[data-act="form-cancel"]').click()
+    expect(dialog).to_have_count(0)
+    assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 0
+    print('PASS: 中文快速录入提示、过期期限、DST 缺失拒绝与重复时刻显式选择。')
+
+
 def main(coverage=None):
     files = assets()
     with sync_playwright() as driver:
@@ -2112,6 +2206,8 @@ def main(coverage=None):
             check_draft_write_order(new_page('Asia/Shanghai'))
             check_draft_json_storage(new_page('Asia/Shanghai'))
             check_preference_boundary(new_page('Asia/Shanghai'))
+            check_quick_entry(new_page('Asia/Shanghai'))
+            check_quick_entry_dst(new_page('America/New_York'))
             check(page)
             check_slash_selection(new_page('America/New_York'))
             saved = check_deadlines(page)

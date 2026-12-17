@@ -1,6 +1,9 @@
 import { dayOf } from '../core/deadline.ts'
 import type { Todo } from '../core/types.ts'
 import { currentList, EMPTY_FORM, formOf, type TaskForm, type UiState } from './state.ts'
+import { parseQuickEntry, quickTargetReady } from './quick-entry.ts'
+import { projectKey, targetKey } from '../core/binding.ts'
+import { selectProject, selectWorkspace } from './target.ts'
 
 type Scope = 'add' | 'edit'
 
@@ -13,7 +16,7 @@ export function panelSession(state: UiState, draftChanged: () => void) {
   let rename: { id: string; before: string; value: string } | undefined
 
   function form(scope: string): TaskForm | null {
-    if (scope === 'add') return state.draft
+    if (scope === 'add') return state.quick?.form ?? state.draft
     if (scope === 'edit' && state.row?.kind === 'edit') return state.row.form
     return null
   }
@@ -22,6 +25,10 @@ export function panelSession(state: UiState, draftChanged: () => void) {
     const current = form(scope)
     if (!current) return
     if (scope === 'add') {
+      if (state.quick) {
+        if (!saves.has('add')) state.quick.form = { ...current, ...patch }
+        return
+      }
       draftRevision++
       state.draft = { ...current, ...patch }
       draftChanged()
@@ -30,7 +37,10 @@ export function panelSession(state: UiState, draftChanged: () => void) {
   function close(scope: string): boolean {
     if (closed || scope !== 'add' && scope !== 'edit' || saves.has(scope)) return false
     opening++
-    if (scope === 'add') state.adding = false
+    if (scope === 'add') {
+      state.adding = false
+      state.quick = undefined
+    }
     else if (state.row?.kind === 'edit') state.row = null
     return true
   }
@@ -56,8 +66,53 @@ export function panelSession(state: UiState, draftChanged: () => void) {
   }
   return {
     form, change, close, openAdd, openEdit,
+    toggleQuick(now: number) {
+      if (closed || !state.adding || saves.has('add')) return false
+      state.quick = state.quick ? undefined : parseQuickEntry('', now, state)
+      state.popover = null
+      return true
+    },
+    quickSource(source: string) {
+      if (closed || !state.quick || saves.has('add') || source === state.quick.source) return
+      state.quick = parseQuickEntry(source, state.quick.now, state)
+      state.popover = null
+    },
+    quickList(list: string) {
+      if (!closed && state.quick && !saves.has('add') && state.prefs.lists.some(row => row.id === list)) state.quick.list = list
+    },
+    quickChoice(index: number, value: string) {
+      const quick = state.quick
+      const reference = quick?.references[index]
+      if (closed || !quick || !reference || reference.resolved || !value || saves.has('add')) return
+      const choice = reference.choices[Number(value)]
+      if (value === 'keep') {
+        const [title, ...body] = quick.form.text.split('\n')
+        quick.form = { ...quick.form, text: [[title, reference.token].filter(Boolean).join(' '), ...body].join('\n') }
+        quick.unrecognized.push(reference.token)
+      } else if (!choice) return
+      else if (choice.kind === 'list') {
+        if (!state.prefs.lists.some(list => list.id === choice.key)) return
+        quick.list = choice.key
+      } else if (choice.kind === 'workspace') {
+        const binding = quick.form.binding
+        if (quick.references.some(ref => !ref.resolved && ref !== reference) ||
+          (binding ? projectKey(binding.hostId, binding.projectId) !== choice.parent : quick.form.project || quick.form.custom)) return
+        const parent = selectProject(quick.form, state.projects, choice.parent)
+        const target = selectWorkspace(parent, state.projects, choice.key)
+        if (target.binding?.kind !== 'workspace' || targetKey(target.binding.hostId, target.binding.projectId, target.binding.workspaceId) !== choice.key) return
+        quick.form = target
+      } else {
+        const target = selectProject(quick.form, state.projects, choice.key)
+        if (choice.kind === 'project' && (!target.binding || projectKey(target.binding.hostId, target.binding.projectId) !== choice.key)) return
+        quick.form = target
+      }
+      reference.resolved = true
+    },
     beginSave(scope: string) {
       if (closed || scope !== 'add' && scope !== 'edit' || saves.has(scope)) return
+      const quick = scope === 'add' ? state.quick : undefined
+      if (scope === 'add' && !state.adding ||
+        quick && (quick.references.some(ref => !ref.resolved) || !quickTargetReady(quick, state))) return
       const value = form(scope)
       if (!value) return
       const editor = opening
@@ -73,7 +128,7 @@ export function panelSession(state: UiState, draftChanged: () => void) {
           if (closed) return
           state.savingForms = [...saves.keys()]
           if (!saved || editor !== opening || serialized !== JSON.stringify(form(scope))) return
-          if (scope === 'add') {
+          if (scope === 'add' && !quick) {
             state.draft = { ...EMPTY_FORM }
             draftRevision++
             draftChanged()
