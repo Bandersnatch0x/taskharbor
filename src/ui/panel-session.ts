@@ -1,7 +1,7 @@
 import { dayOf } from '../core/deadline.ts'
 import type { Todo } from '../core/types.ts'
 import { currentList, EMPTY_FORM, formOf, type TaskForm, type UiState } from './state.ts'
-import { parseQuickEntry, quickTargetReady } from './quick-entry.ts'
+import { parseQuickEntry, quickReferencesReady, quickTargetReady, type QuickReferenceCategory } from './quick-entry.ts'
 import { projectKey, targetKey } from '../core/binding.ts'
 import { selectProject, selectWorkspace } from './target.ts'
 
@@ -80,9 +80,9 @@ export function panelSession(state: UiState, draftChanged: () => void) {
     quickList(list: string) {
       if (!closed && state.quick && !saves.has('add') && state.prefs.lists.some(row => row.id === list)) state.quick.list = list
     },
-    quickChoice(index: number, value: string) {
+    quickChoice(category: QuickReferenceCategory, value: string) {
       const quick = state.quick
-      const reference = quick?.references[index]
+      const reference = quick?.references[category]
       if (closed || !quick || !reference || reference.resolved || !value || saves.has('add')) return
       const choice = reference.choices[Number(value)]
       if (value === 'keep') {
@@ -95,7 +95,7 @@ export function panelSession(state: UiState, draftChanged: () => void) {
         quick.list = choice.key
       } else if (choice.kind === 'workspace') {
         const binding = quick.form.binding
-        if (quick.references.some(ref => !ref.resolved && ref !== reference) ||
+        if ((quick.references.target && !quick.references.target.resolved) ||
           (binding ? projectKey(binding.hostId, binding.projectId) !== choice.parent : quick.form.project || quick.form.custom)) return
         const parent = selectProject(quick.form, state.projects, choice.parent)
         const target = selectWorkspace(parent, state.projects, choice.key)
@@ -112,7 +112,7 @@ export function panelSession(state: UiState, draftChanged: () => void) {
       if (closed || scope !== 'add' && scope !== 'edit' || saves.has(scope)) return
       const quick = scope === 'add' ? state.quick : undefined
       if (scope === 'add' && !state.adding ||
-        quick && (quick.references.some(ref => !ref.resolved) || !quickTargetReady(quick, state))) return
+        quick && (!quickReferencesReady(quick) || !quickTargetReady(quick, state))) return
       const value = form(scope)
       if (!value) return
       const editor = opening

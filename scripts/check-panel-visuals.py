@@ -38,6 +38,19 @@ def seed():
 
 def run(output):
     output.mkdir(parents=True, exist_ok=True)
+    remote_bound = {**seed()[0]['binding'], 'hostId': 'ssh:build', 'workspaceName': 'remote fix'}
+    visual_rows = seed() + [
+        {'id': 'completed', 'text': 'Completed task', 'done': True, 'createdAt': 1795046401000},
+        {'id': 'long-title', 'text': 'Inspect ' + 'the complete transaction history with every linked worktree and agent handoff ' * 2, 'done': False, 'createdAt': 1795046402000},
+        {'id': 'long-body', 'text': 'Review the audit trail\n' + 'Long body detail remains readable at narrow widths. ' * 18, 'done': False, 'createdAt': 1795046403000},
+        {'id': 'archived', 'text': 'Archived task', 'done': False, 'createdAt': 1795046404000, 'archivedAt': 1795126800000},
+        {'id': 'later-deadline', 'text': 'Another task due today', 'done': False, 'createdAt': 1795046405000,
+         'deadlineAt': int(datetime(2026, 11, 20, 15, 10, tzinfo=timezone(timedelta(hours=8))).timestamp() * 1000), 'binding': seed()[0]['binding']},
+        {'id': 'overdue-deadline', 'text': 'Overdue task', 'done': False, 'createdAt': 1795046406000,
+         'deadlineAt': int(datetime(2026, 11, 20, 13, 30, tzinfo=timezone(timedelta(hours=8))).timestamp() * 1000), 'binding': seed()[0]['binding']},
+        {'id': 'remote-deadline', 'text': 'Remote task due today', 'done': False, 'createdAt': 1795046407000,
+         'deadlineAt': int(datetime(2026, 11, 20, 15, 30, tzinfo=timezone(timedelta(hours=8))).timestamp() * 1000), 'binding': remote_bound}
+    ]
     files = checks.assets()
     errors = []
     evidence = []
@@ -55,9 +68,9 @@ def run(output):
                     page.clock.install(time='2026-11-19T06:20:00Z')
                     page.clock.pause_at('2026-11-20T06:20:00Z')
                     page.goto(checks.ORIGIN + '/panel/index.html')
-                    page.evaluate('rows=>{sessionStorage.setItem("todos",JSON.stringify(rows));sessionStorage.setItem("prefs",JSON.stringify({lists:[{id:"default",title:"Inbox"}],list:"default"}));}', seed())
+                    page.evaluate('rows=>{sessionStorage.setItem("todos",JSON.stringify(rows));sessionStorage.setItem("prefs",JSON.stringify({lists:[{id:"default",title:"Inbox"}],list:"default",view:"all"}));}', visual_rows)
                     page.reload()
-                    expect(page.locator('.rows .row')).to_have_count(3)
+                    expect(page.locator('.rows .row')).to_have_count(9)
                     page.evaluate('document.fonts.ready')
                     expect(page.get_by_text('Needs review', exact=True)).to_be_visible()
                     activity = page.locator('[data-act="activity-toggle"]').bounding_box()
@@ -119,6 +132,74 @@ def run(output):
                     }, (theme, width, style)
                     assert style['resultColor'] and style['reviewColor'] and style['resultColor'] != style['reviewColor'], (theme, width, style)
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#app").scrollWidth<=document.querySelector("#app").clientWidth'), (theme, width, 'horizontal overflow')
+                    for card in page.locator('.rows .row').all():
+                        title = card.locator('.record-content > :first-child')
+                        actions = card.locator('.record-toolbar')
+                        assert title.count() == 1 and title.bounding_box()['y'] < actions.bounding_box()['y'], (theme, width, card.get_attribute('data-id'), 'card title must precede actions')
+                        done = card.locator('[data-act="done"]')
+                        if done.count():
+                            assert done.bounding_box()['y'] < actions.bounding_box()['y'], (theme, width, card.get_attribute('data-id'), 'completion control must precede actions')
+                    assert page.locator('.group-heading [data-act="group-due"]').evaluate_all('buttons => buttons.every(button => !button.disabled && !/^0 /.test(button.textContent.trim()))'), (theme, width, 'zero deadline counts must stay quiet')
+                    add = page.get_by_role('button', name='New to-do', exact=True)
+                    assert add.evaluate('el => { const style = getComputedStyle(el); return style.backgroundColor === style.borderColor; }'), (theme, width, 'page add action must use solid primary styling')
+                    assert page.locator('.button.primary').count() == 1, (theme, width, 'Add task must be the only solid primary CTA')
+                    review_style = page.evaluate('''() => {
+                        const accept = getComputedStyle(document.querySelector('[data-act="review-accept"]'));
+                        const changes = getComputedStyle(document.querySelector('[data-act="review-changes"]'));
+                        const warning = getComputedStyle(document.querySelector('.agent-review-pending'));
+                        const probe = document.createElement('span');
+                        probe.style.color = 'var(--success)';
+                        document.body.append(probe);
+                        const success = getComputedStyle(probe).color;
+                        probe.remove();
+                        return { acceptColor: accept.color, acceptBorder: accept.borderTopColor, acceptBackground: accept.backgroundColor,
+                            changesColor: changes.color, warningColor: warning.color, successColor: success };
+                    }''')
+                    assert review_style['acceptBackground'] in ('rgba(0, 0, 0, 0)', 'transparent'), (theme, width, review_style)
+                    assert review_style['acceptColor'] == review_style['acceptBorder'] == review_style['successColor'], (theme, width, review_style)
+                    assert review_style['acceptColor'] != review_style['changesColor'] and review_style['acceptColor'] != review_style['warningColor'], (theme, width, review_style)
+                    deadline_cards = []
+                    for card in page.locator('.rows .row').all():
+                        count = card.locator('.due').count()
+                        assert count <= 1, (theme, width, card.get_attribute('data-id'), count, 'each task card may render one deadline label')
+                        if count:
+                            deadline_cards.append(card.get_attribute('data-id'))
+                    assert len(deadline_cards) == 4, (theme, width, deadline_cards, 'multi-deadline fixture should expose four deadline cards')
+                    groups = page.locator('.workspace-group')
+                    assert groups.count() >= 3, (theme, width, 'multi-group deadline fixture should render multiple groups')
+                    for group in groups.all():
+                        counters = group.locator('.group-heading [data-act="group-due"]')
+                        details = counters.evaluate_all('buttons => buttons.map(button => ({ status: button.dataset.value, text: button.textContent.trim(), disabled: button.disabled }))')
+                        statuses = [detail['status'] for detail in details]
+                        assert len(statuses) == len(set(statuses)), (theme, width, details, 'one nonzero group counter per deadline status')
+                        assert len(statuses) <= 2 and all(not detail['disabled'] and not detail['text'].startswith('0 ') for detail in details), (theme, width, details, 'zero deadline counters must be omitted')
+                    local_group = groups.filter(has_text='web / local fix · local')
+                    remote_group = groups.filter(has_text='web / remote fix · ssh:build')
+                    assert local_group.count() == 1 and remote_group.count() == 1, (theme, width, 'deadline groups missing')
+                    assert local_group.locator('[data-act="group-due"][data-value="today"]').inner_text() == '2 due today'
+                    assert local_group.locator('[data-act="group-due"][data-value="overdue"]').inner_text() == '1 overdue'
+                    assert remote_group.locator('[data-act="group-due"][data-value="today"]').inner_text() == '1 due today'
+                    assert 'due soon' not in page.locator('#header').inner_text() and 'overdue' not in page.locator('#header').inner_text(), (theme, width, 'page header must not repeat row/group deadline facts')
+                    contrast = page.locator('.row .record-content').first.evaluate('''element => {
+                        const channels = color => color.match(/[\\d.]+/g).slice(0, 3).map(value => {
+                            const channel = Number(value) / (color.startsWith('color(srgb ') ? 1 : 255);
+                            return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+                        });
+                        const luminance = color => { const [red, green, blue] = channels(color); return .2126 * red + .7152 * green + .0722 * blue; };
+                        const foreground = luminance(getComputedStyle(element).color);
+                        const background = luminance(getComputedStyle(element.closest('.row')).backgroundColor);
+                        return { ratio: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05), foreground: getComputedStyle(element).color, background: getComputedStyle(element.closest('.row')).backgroundColor };
+                    }''')
+                    assert contrast['ratio'] >= 4.5, (theme, width, contrast, 'ordinary task text must meet WCAG AA contrast')
+                    assert page.locator('[data-id="long-title"] .record-copy').is_visible()
+                    assert page.locator('[data-id="long-body"] .record-content.folded').is_visible()
+                    assert page.locator('.due-soon-notice').count() == 0
+                    page.locator('[data-act="tab"][data-value="archived"]').click()
+                    archived = page.locator('.row[data-id="archived"]')
+                    expect(archived).to_be_visible()
+                    assert archived.locator('.record-content > :first-child').bounding_box()['y'] < archived.locator('.record-toolbar').bounding_box()['y']
+                    page.evaluate('rows=>{sessionStorage.setItem("todos",JSON.stringify(rows));sessionStorage.setItem("prefs",JSON.stringify({lists:[{id:"default",title:"Inbox"}],list:"default"}));}', seed())
+                    page.reload()
                     page.screenshot(path=str(output / f'{theme}-{width}.png'), full_page=True)
                     assert page.locator('[data-act="review-accept"]').is_visible()
                     assert page.locator('[data-act="import"]').is_visible()

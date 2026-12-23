@@ -10,6 +10,7 @@ import { DEFAULT_LIST, type Todo } from '../core/types.ts'
 import { effectiveLanguage, translator, type Language } from '../core/i18n.ts'
 import { boundProject, boundWorkspace } from './target.ts'
 import { launchLine } from './launch.ts'
+import { groupLabel } from './scope.ts'
 import { isLong, reviewSubmissionKey, taskCardModel, type TaskCardModel } from './task-card-model.ts'
 import type { UiState } from './state.ts'
 
@@ -47,11 +48,12 @@ function Deadline({ task, now, language }: { task: Todo; now: number; language: 
 function Binding({ state, task }: { state: UiState; task: Todo }) {
   const t = translator(state.prefs.language)
   const b = task.binding
-  if (!b) return task.removedTarget ? <div className="binding-line" title={task.removedTarget.path}>{t('Previous target')}: {task.removedTarget.binding.projectName} › {task.removedTarget.binding.workspaceName} · {task.removedTarget.binding.hostId} · {t('removed')}</div> : null
+  if (!b) return task.removedTarget ? <div className="binding-line" title={task.removedTarget.path}>{t('Previous target')}: {task.removedTarget.binding.projectName} / {task.removedTarget.binding.workspaceName} · {task.removedTarget.binding.hostId} · {t('removed')}</div> : null
   const project = boundProject(state.projects, b)
   const workspace = boundWorkspace(state.projects, b)
-  const text = `${project?.name ?? b.projectName}${b.kind === 'workspace' ? ` › ${workspace?.name ?? b.workspaceName}` : ''}${b.hostId === 'local' ? '' : ` · ${b.hostId}`}`
+  const text = groupLabel(state.projects, b, state.prefs.language)
   if (workspace?.uniqueId) return <Action className="binding-line" act="jump" task={task.id} title={workspace.path}>{text}</Action>
+  if (project && b.kind === 'project') return <div className="binding-line">{text}</div>
   const reason = !project || b.kind === 'workspace' && !workspace ? 'not listed' : workspace ? 'cannot open by ID' : 'No workspace selected'
   return <div className="binding-line">{text} · {t(reason)}</div>
 }
@@ -87,7 +89,7 @@ function TaskCommands({ task, state, model }: { task: Todo; state: UiState; mode
   if (!command) return null
   const reviewBusy = command.kind === 'review' && state.reviewSubmitting.includes(reviewSubmissionKey(task.id, command.link.sentAt, command.reviewAt))
   return <div className="record-commands">{command.kind === 'review' ? <>{[
-    ['review-accept', 'Accept and complete', 'primary'], ['review-changes', 'Needs changes', 'ghost'],
+    ['review-accept', 'Accept and complete', 'review-accept'], ['review-changes', 'Needs changes', 'ghost'],
   ].map(([act, label, style]) => <Action key={act} className={`button ${style}`} act={act} task={task.id} disabled={reviewBusy}
     data-terminal-id={command.link.terminalId} data-session-id={command.link.sessionId} data-host-id={command.link.hostId} data-workspace-id={command.link.workspaceId}
     data-environment-id={command.link.environmentId ?? ''} data-sent-at={command.link.sentAt} data-review-at={command.reviewAt}>{t(reviewBusy ? 'Submitting…' : label)}</Action>)}{reviewBusy && <span role="status">{t('Submitting review…')}</span>}</>
@@ -123,15 +125,15 @@ export function TaskCard({ state, task, now }: { state: UiState; task: Todo; now
   const listId = listOf(task)
   const listTitle = inReviewQueue ? state.prefs.lists.find(list => list.id === listId)?.title ?? listId : undefined
   return <li className={model.className} data-id={task.id}>
-    <header className="record-toolbar">{model.showDoneControl && <Tool act="done" task={task.id} name={task.done ? 'undo' : 'check'} label={t(task.done ? 'Reopen "{title}"' : 'Mark done "{title}"', { title: model.title })} />}
-      <div className="record-actions"><TaskCommands task={task} state={state} model={model} /><div className="anchor record-menu"><Tool act="menu" popup="menu" task={task.id} name="more" label={t('Actions for "{title}"', { title: model.title })} aria-expanded={model.action?.kind === 'menu'} aria-haspopup="menu" />
-      {model.action?.kind === 'menu' && <Menu className="row-popover">{model.menu.map(item => <Action key={item.id} className={'menu-item' + (item.id === 'delete' ? ' danger' : '')} role="menuitem" act={item.id} task={task.id}><Glyph name={item.icon} className="lead" /><span className="grow">{t(item.label)}</span></Action>)}</Menu>}</div>
-      {!model.archived && !inReviewQueue && <span className="grip" draggable role="button" tabIndex={0} data-drag={task.id} title={t('Drag to re-order (or focus and press ↑ ↓)')} aria-label={t('Re-order "{title}": drag, or press the up and down arrow keys', { title: model.title })}><Glyph name="grip" /></span>}</div>
-    </header><div className="record-body"><Markup className={'md' + (model.folded ? ' folded' : '')} html={renderMarkdown(task.text, { boxId: task.id, readOnly: model.archived })} body editTask={model.archived ? undefined : task.id} />
+    <div className="record-heading">{model.showDoneControl && <Tool act="done" task={task.id} name={task.done ? 'undo' : 'check'} label={t(task.done ? 'Reopen "{title}"' : 'Mark done "{title}"', { title: model.title })} />}
+      <div className="record-copy"><Markup className={'md record-content' + (model.folded ? ' folded' : '')} html={renderMarkdown(task.text, { boxId: task.id, readOnly: model.archived })} body editTask={model.archived ? undefined : task.id} /></div>
       {isLong(task.text) && <Action className="text-button fold-toggle" act="fold" task={task.id}>{t(model.folded ? 'Show more' : 'Show less')}</Action>}</div>
     <section className="record-facts">{listTitle && <div className="meta" data-source-list={listId}>{t('List: {title}', { title: listTitle })}</div>}<Deadline task={task} now={now} language={state.prefs.language} /><Binding state={state} task={task} /><Markup html={launchLine(state, task)} />
       {model.review && task.acceptance && <details className="acceptance-summary"><summary>{t('Acceptance criteria')}</summary><Markup className="md" html={renderMarkdown(task.acceptance, { readOnly: true })} body /></details>}
       <Metadata details={model.details} now={now} language={state.prefs.language} filterTags={!inReviewQueue} /></section>
+    <header className="record-toolbar"><div className="record-actions"><TaskCommands task={task} state={state} model={model} /><div className="anchor record-menu"><Tool act="menu" popup="menu" task={task.id} name="more" label={t('Actions for "{title}"', { title: model.title })} aria-expanded={model.action?.kind === 'menu'} aria-haspopup="menu" />
+      {model.action?.kind === 'menu' && <Menu className="row-popover">{model.menu.map(item => <Action key={item.id} className={'menu-item' + (item.id === 'delete' ? ' danger' : '')} role="menuitem" act={item.id} task={task.id}><Glyph name={item.icon} className="lead" /><span className="grow">{t(item.label)}</span></Action>)}</Menu>}</div>
+      {!model.archived && !inReviewQueue && <span className="grip" draggable role="button" tabIndex={0} data-drag={task.id} title={t('Drag to re-order (or focus and press ↑ ↓)')} aria-label={t('Re-order "{title}": drag, or press the up and down arrow keys', { title: model.title })}><Glyph name="grip" /></span>}</div></header>
     {(model.action?.kind === 'move' || model.action?.kind === 'delete') && <TaskOperation state={state} task={task} model={model} />}
   </li>
 }

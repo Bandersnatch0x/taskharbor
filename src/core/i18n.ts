@@ -60,6 +60,8 @@ const chinese: Record<string, string> = {
   'Deadline type': '期限类型', 'No deadline': '无期限', 'Date only': '仅日期', 'Date and time': '日期和时间', 'Due day': '截止日期',
   'Deadline time': '截止时刻', 'UTC offset': 'UTC 偏移', 'Choose offset…': '选择偏移…', 'Local time': '本地时间',
   'Quick entry': '快速录入', 'Quick entry text': '快速录入文本', 'Structured form': '结构化表单', 'Create to-do': '确认创建待办',
+  'Source text': '原始输入', 'Parsed summary': '解析摘要', 'Structured fields': '结构化字段',
+  'Show structured fields': '展开结构化字段', 'Hide structured fields': '收起结构化字段',
   'Fix login tomorrow 18:00 #bug !high': '修复登录 明天18:00 #bug !高',
   'Put markers at the end of one line, separated by spaces. Editing this text rebuilds the preview.': '将标记放在单行末尾，用空格分隔。修改这段文本会重新生成预览。',
   'Kept in text: {tokens}': '已保留在正文：{tokens}', 'This deadline is in the past.': '此期限已过。',

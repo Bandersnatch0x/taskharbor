@@ -4,7 +4,7 @@ import runpy
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
+from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = 'http://panel.test'
@@ -406,8 +406,27 @@ def check_slash_selection(page):
     page.goto(ORIGIN + '/panel/index.html')
     page.get_by_role('button', name='New to-do', exact=True).click()
     field = page.get_by_role('textbox', name='Task content', exact=True)
-    field.fill('alpha /h')
     options = page.locator('.slash-popover [data-slash]')
+
+    def compose(text: str) -> None:
+        field.evaluate("""(el, text) => {
+          el.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}))
+          el.value = text
+          el.dispatchEvent(new InputEvent('input', {isComposing:true, bubbles:true}))
+          el.dispatchEvent(new CompositionEvent('compositionend', {data:text, bubbles:true}))
+        }""", text)
+        expect(options.first).to_be_visible()
+
+    field.focus()
+    compose('/')
+    field.press('ArrowDown')
+    expect(options.nth(1)).to_have_attribute('aria-selected', 'true')
+    field.evaluate("el => el.dispatchEvent(new InputEvent('input', {isComposing:false, bubbles:true}))")
+    expect(options.nth(1)).to_have_attribute('aria-selected', 'true')
+    compose('alpha /h')
+    options.first.click()
+    expect(field).to_have_value('# alpha ')
+    field.fill('alpha /h')
     expect(options.first).to_be_visible()
     field.click(position={'x': 2, 'y': 6})
     assert field.evaluate('element => element.selectionStart') == 0
@@ -603,6 +622,12 @@ def check_groups(page):
     assert groups.count() == 0
     expected = ['next', 'other host', 'day only', 'already late', 'free']
     assert page.locator('.row .md').all_text_contents() == expected
+    for card in page.locator('.rows .row').all():
+        assert card.locator('.record-heading').count() == 1
+        toolbar = card.get_by_role('banner')
+        assert card.locator('.record-toolbar').count() == 1
+        assert toolbar.count() == 1
+        assert 'record-toolbar' in toolbar.get_attribute('class').split()
     page.locator('[data-drag="other host"]').press('ArrowUp')
     page.wait_for_function("JSON.parse(sessionStorage.getItem('todos'))[0].id === 'other host' && fixture.pending === 0")
     page.reload()
@@ -675,18 +700,19 @@ def check_due_soon(page):
     }''')
     page.reload()
     deadline = page.locator('[data-act="edit-deadline"]')
-    notice = page.get_by_role('status').filter(has_text='1 to-do due soon')
+    group = page.locator('.group-heading')
     assert '15:30' in deadline.inner_text() and 'Due soon' not in deadline.inner_text()
-    assert notice.count() == 0
+    assert group.get_by_role('button', name='1 due today', exact=True).is_visible()
+    assert 'due soon' not in page.locator('#header').inner_text()
     page.clock.run_for(1)
-    assert notice.is_visible(), f'提前 15 分钟应显示 1 to-do due soon，实际面板：{page.locator("#app").inner_text()!r}'
+    assert page.locator('.due-soon-notice').count() == 0
     assert 'Due soon' in deadline.inner_text()
     page.clock.run_for(15 * 60_000 - 1)
-    assert notice.is_visible() and 'Overdue' not in deadline.inner_text()
+    assert 'Overdue' not in deadline.inner_text()
     page.clock.run_for(1)
-    assert notice.count() == 0 and 'Overdue' in deadline.inner_text() and 'Due soon' not in deadline.inner_text()
+    assert 'Overdue' in deadline.inner_text() and 'Due soon' not in deadline.inner_text()
     assert page.evaluate("sessionStorage.getItem('reminded')") is None
-    print('PASS: 面板和卡片在提前量起点出现软提醒，截止时只显示逾期。')
+    print('PASS: 卡片在提前量起点显示软提醒，截止时切为逾期状态。')
 
 
 def check_due_soon_edits(page):
@@ -708,17 +734,17 @@ def check_due_soon_edits(page):
     assert field.input_value() == '未保存的正文'
     assert field.evaluate('el => [el.selectionStart, el.selectionEnd, document.activeElement === el]') == [2, 4, True]
     notice = page.locator('.due-soon-notice')
-    assert notice.count() == 1, '编辑期间跨过提前量起点，顶部提示仍未出现'
-    assert '1 due soon' in page.locator('#header').inner_text()
+    assert notice.count() == 0, '同一到期状态只在任务卡上显示'
+    assert 'due soon' not in page.locator('#header').inner_text()
     page.get_by_role('button', name='Cancel', exact=True).click()
-    assert notice.count() == 1 and 'Due soon' in page.locator('[data-act="edit-deadline"]').inner_text()
+    assert notice.count() == 0 and 'Due soon' in page.locator('[data-act="edit-deadline"]').inner_text()
     assert page.evaluate("JSON.parse(sessionStorage.getItem('todos'))[0]") == alarm
     print('PASS: 编辑期间按时显示软提醒，未保存正文、光标和原待办保持完整。')
 
     for action in ['done', 'archive', 'delete', 'reschedule', 'no-reminder', 'at-deadline']:
         seed(alarm)
         page.reload()
-        expect(notice).to_have_count(1)
+        expect(notice).to_have_count(0)
         if action == 'done':
             page.evaluate("row => {fixture.completionReply = {ok:true,todos:[{...row,done:true,doneAt:Date.now(),completedBy:'manual'}]}}", alarm)
             page.locator('[data-act="done"]').click()
@@ -736,7 +762,6 @@ def check_due_soon_edits(page):
             saved_after(page, page.get_by_role('button', name='Save', exact=True))
         page.wait_for_function('fixture.pending === 0')
         expect(notice).to_have_count(0)
-        assert 'due soon' not in page.locator('#header').inner_text()
         assert 'Due soon' not in page.locator('#list').inner_text()
         assert page.evaluate("sessionStorage.getItem('reminded')") is None
     print('PASS: 完成、归档、删除、改期及取消提前量立即移除原软提醒，不写通知回执。')
@@ -918,6 +943,12 @@ def check_completion(page):
     expect(search).to_be_hidden()
     expect(page.get_by_role('button', name='Tasks', exact=True)).to_have_attribute('aria-pressed', 'false')
     expect(page.locator('#list .row')).to_have_count(1)
+    review_card = page.locator('#list .row')
+    assert review_card.locator('.record-heading').count() == 1
+    toolbar = review_card.get_by_role('banner')
+    assert review_card.locator('.record-toolbar').count() == 1
+    assert toolbar.count() == 1
+    assert 'record-toolbar' in toolbar.get_attribute('class').split()
     expect(page.locator('#list [data-drag]')).to_have_count(0)
     link = {'terminalId': 'term_review', 'environmentId': 'env-build', 'sentAt': 7}
     rejected = {**todo, 'agent': {**todo['agent'], 'review': {'status': 'changes_requested', 'at': 30}}}
@@ -2093,6 +2124,34 @@ def check_panel_information(page):
     print('PASS: 信息分区、原生进度、正文双击边界、引用保护、文件工具及因果空态经生产bundle验证。')
 
 
+def check_quick_entry_ime(page: Page) -> None:
+    page.goto(ORIGIN + '/panel/index.html')
+    page.get_by_role('button', name='New to-do', exact=True).click()
+    dialog = page.locator('dialog.task-dialog[open]')
+    dialog.get_by_role('button', name='Quick entry', exact=True).click()
+    dialog.locator('.quick-fields-toggle').click()
+    source = dialog.get_by_role('textbox', name='Quick entry text')
+    title = dialog.get_by_role('textbox', name='Task title', exact=True)
+    source.fill('核对')
+    cdp = page.context.new_cdp_session(source.page)
+    try:
+        cdp.send('Input.imeSetComposition', {'text': 'denglu', 'selectionStart': 6, 'selectionEnd': 6})
+        expect(source).to_have_value('核对denglu')
+        expect(title).to_have_value('核对')
+        cdp.send('Input.insertText', {'text': '登录 #回归'})
+    finally:
+        cdp.detach()
+    expect(source).to_have_value('核对登录 #回归')
+    expect(title).to_have_value('核对登录')
+    expect(dialog.get_by_role('textbox', name='Tags', exact=True)).to_have_value('回归')
+    assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 0
+    dialog.get_by_role('button', name='Create to-do', exact=True).click()
+    expect(dialog).to_have_count(0)
+    assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 1
+    todo, = page.evaluate('JSON.parse(sessionStorage.todos)')
+    assert (todo['text'], todo['tags']) == ('核对登录', ['回归']), todo
+
+
 def check_quick_entry(page):
     page.clock.set_fixed_time(datetime(2026, 12, 16, 15, 55, tzinfo=timezone.utc))
     page.goto(ORIGIN + '/panel/index.html')
@@ -2108,7 +2167,30 @@ def check_quick_entry(page):
     dialog.get_by_role('button', name='Quick entry', exact=True).click(timeout=1500)
     source = dialog.get_by_role('textbox', name='Quick entry text')
     expect(source).to_be_focused()
+    expect(dialog.locator('select')).to_have_count(0)
+    fields_toggle = dialog.locator('.quick-fields-toggle')
+    expect(fields_toggle).to_have_attribute('aria-expanded', 'false')
+    fields_toggle.click()
+    expect(fields_toggle).to_have_attribute('aria-expanded', 'true')
     due = dialog.get_by_label('Due time')
+    # Chromium ordering A: the committed text arrives on a composing input, then compositionend.
+    source.evaluate("""el => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', {data:'明', bubbles:true}))
+      el.value = 'Draft tomorrow 18:00 #ime-order-a'
+      el.dispatchEvent(new InputEvent('input', {data:'明', inputType:'insertCompositionText', isComposing:true, bubbles:true}))
+    }""")
+    expect(due).to_have_value('')
+    source.evaluate("el => el.dispatchEvent(new CompositionEvent('compositionend', {data:'明', bubbles:true}))")
+    expect(due).to_have_value('2026-12-17T18:00')
+    # Chromium ordering B: compositionend precedes a final non-composing input.
+    source.evaluate("""el => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', {data:'明', bubbles:true}))
+      el.value = 'Draft tomorrow 19:00 #ime-order-b'
+      el.dispatchEvent(new InputEvent('input', {data:'明', inputType:'insertCompositionText', isComposing:true, bubbles:true}))
+      el.dispatchEvent(new CompositionEvent('compositionend', {data:'明', bubbles:true}))
+      el.dispatchEvent(new InputEvent('input', {data:'明', inputType:'insertText', isComposing:false, bubbles:true}))
+    }""")
+    expect(due).to_have_value('2026-12-17T19:00')
     source.fill('核对 星期天')
     expect(due).to_have_value('2026-12-20')
     source.fill('核对 晚上12:00')
@@ -2125,12 +2207,28 @@ def check_quick_entry(page):
     expect(tags).to_have_value('bug')
     submit = dialog.get_by_role('button', name='Create to-do', exact=True)
     expect(submit).to_be_disabled()
-    project = dialog.get_by_role('combobox', name='@web', exact=True)
-    expect(project.locator('option', has_text='ssh:build')).to_have_count(1)
-    project.select_option(label='List: web')
-    workspace = dialog.get_by_role('combobox', name='/workspace fix', exact=True)
-    expect(workspace.locator('option', has_text='local')).to_have_count(1)
-    workspace.select_option(label='Keep as text')
+    project = dialog.locator('[data-act="pick-quick-reference-target-toggle"]')
+    expect(project).to_have_attribute('aria-haspopup', 'menu')
+    expect(project).to_have_accessible_name('@web: Multiple matches. Choose one…')
+    project.click()
+    menu = dialog.locator('.picker-popover[role="menu"]')
+    expect(menu).to_be_visible()
+    expect(menu).to_have_accessible_name('@web')
+    choices = menu.locator('[data-act="pick-quick-reference-target"]')
+    expect(choices.filter(has_text='ssh:build')).to_have_count(1)
+    choices.filter(has_text='List: web').click()
+    expect(menu).to_have_count(0)
+    expect(dialog.locator('[data-act="pick-quick-reference-target-toggle"]')).to_have_count(0)
+    workspace = dialog.locator('[data-act="pick-quick-reference-workspace-toggle"]')
+    workspace.click()
+    menu = dialog.locator('.picker-popover[role="menu"]')
+    expect(menu).to_be_visible()
+    expect(menu).to_have_accessible_name('/workspace fix')
+    expect(menu.locator('[data-act="pick-quick-reference-workspace"]').filter(has_text='local')).to_have_count(1)
+    menu.locator('[data-act="pick-quick-reference-workspace"][data-value="keep"]').click()
+    expect(menu).to_have_count(0)
+    expect(dialog.locator('[data-act="pick-quick-reference-workspace-toggle"]')).to_have_count(0)
+    expect(dialog.locator('[data-act="pick-quick-list-toggle"]')).to_have_text('web')
     title.fill('Edited title')
     dialog.get_by_role('button', name='Structured form', exact=True).click()
     expect(title).to_have_value('Keep this draft')
@@ -2144,8 +2242,11 @@ def check_quick_entry(page):
     expect(title).to_be_focused()
     dialog.get_by_role('button', name='Quick entry', exact=True).click()
     source.fill('Record login tomorrow 18:00 #bug !high @web /workspace fix remind 15m')
-    project.select_option(label='List: web')
-    workspace.select_option(label='web › remote fix (fix) · ssh:build')
+    dialog.locator('[data-act="pick-quick-reference-target-toggle"]').click()
+    dialog.locator('.picker-popover [data-act="pick-quick-reference-target"]').filter(has_text='List: web').click()
+    dialog.locator('[data-act="pick-quick-reference-workspace-toggle"]').click()
+    dialog.locator('.picker-popover [data-act="pick-quick-reference-workspace"]').filter(has_text='web › remote fix (fix) · ssh:build').click()
+    dialog.locator('.quick-fields-toggle').click()
     title.fill('Edited title')
     title.evaluate("""el=>el.dispatchEvent(new KeyboardEvent('keydown',
         {key:'Enter',ctrlKey:true,isComposing:true,bubbles:true,cancelable:true}))""")
@@ -2177,11 +2278,45 @@ def check_quick_entry_dst(page):
     dialog.get_by_role('button', name='快速录入', exact=True).click()
     source = dialog.get_by_role('textbox', name='快速录入文本')
     submit = dialog.get_by_role('button', name='确认创建待办', exact=True)
+    expect(dialog.locator('select')).to_have_count(0)
+    toggle = dialog.locator('.quick-fields-toggle')
+    blocker = dialog.locator('#quick-deadline-blocker')
+    reason = '此本地时间在 America/New_York 不存在，请选择其他时间。'
+    expect(toggle).to_have_accessible_name('展开结构化字段')
+    expect(toggle).to_have_attribute('aria-expanded', 'false')
+    expect(dialog.locator('#quick-fields-body')).to_be_hidden()
+
     source.fill('测试 2026-03-08 02:30 提前15m')
-    expect(dialog.locator('[data-input="deadline-local"]')).to_have_attribute('aria-invalid', 'true')
+    expect(toggle).to_have_attribute('aria-expanded', 'false')
+    expect(dialog.locator('#quick-fields-body')).to_be_hidden()
+    expect(blocker).to_be_visible()
+    expect(blocker).to_have_text(reason)
     expect(submit).to_be_disabled()
+    expect(submit).to_have_attribute('aria-describedby', 'quick-deadline-blocker')
+    expect(submit).to_have_accessible_description(reason)
+
+    source.fill('测试 2026-03-08 03:30 提前15m')
+    expect(blocker).to_have_count(0)
+    expect(submit).to_be_enabled()
+    expect(submit).not_to_have_attribute('aria-describedby', 'quick-deadline-blocker')
+
     source.fill('测试 2026-11-01 01:30 提前15m')
     expect(submit).to_be_disabled()
+    expect(blocker).to_have_count(0)
+    expect(submit).not_to_have_attribute('aria-describedby', 'quick-deadline-blocker')
+
+    toggle.click()
+    expect(toggle).to_have_attribute('aria-expanded', 'true')
+    source.fill('测试 2026-03-08 02:30 提前15m')
+    expect(dialog.locator('[data-input="deadline-local"]')).to_have_attribute('aria-invalid', 'true')
+    expect(blocker).to_be_visible()
+    expect(submit).to_be_disabled()
+    expect(submit).to_have_attribute('aria-describedby', 'quick-deadline-blocker')
+    source.fill('测试 2026-11-01 01:30 提前15m')
+    expect(submit).to_be_disabled()
+    expect(blocker).to_have_count(0)
+    expect(submit).not_to_have_attribute('aria-describedby', 'quick-deadline-blocker')
+    expect(dialog.locator('[data-input="deadline-local"]')).to_have_attribute('aria-invalid', 'false')
     pick_value(dialog, 'deadline-offset', str(int(datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc).timestamp() * 1000)))
     expect(submit).to_be_enabled()
     source.fill('核对 昨天不能解析 2025-12-31')
@@ -2190,7 +2325,173 @@ def check_quick_entry_dst(page):
     dialog.locator('[data-act="form-cancel"]').click()
     expect(dialog).to_have_count(0)
     assert page.evaluate('fixture.calls.filter(([kind])=>kind==="todo.change").length') == 0
-    print('PASS: 中文快速录入提示、过期期限、DST 缺失拒绝与重复时刻显式选择。')
+    print('PASS: 中文快速录入提示、折叠字段下 DST 缺失阻断可见且关联确认动作、更正后清除、重复时刻显式选偏移与过期期限。')
+
+
+QUICK_THEMES = {
+    'light': {'background': '#f8f9fb', 'foreground': '#202630', 'muted-foreground': '#596575', 'border': '#dce1e7', 'input': '#c8d0da', 'popover': '#ffffff', 'popover-foreground': '#202630', 'primary': '#266957', 'primary-foreground': '#ffffff', 'ring': '#266957'},
+    'dark': {'background': '#171b21', 'foreground': '#e5e9ef', 'muted-foreground': '#a3adbc', 'border': '#343d49', 'input': '#465364', 'popover': '#222a34', 'popover-foreground': '#e5e9ef', 'primary': '#81cdb6', 'primary-foreground': '#10241e', 'ring': '#81cdb6'}
+}
+QUICK_LABELS = {
+    'en': {'source': 'Source text', 'summary': 'Parsed summary', 'fields': 'Structured fields', 'show': 'Show structured fields', 'hide': 'Hide structured fields', 'list': 'List', 'due': 'Due time', 'reminder': 'Reminder', 'priority': 'Priority', 'tags': 'Tags', 'project': 'Project', 'workspace': 'Workspace', 'create': 'Create to-do', 'cancel': 'Cancel'},
+    'zh-CN': {'source': '原始输入', 'summary': '解析摘要', 'fields': '结构化字段', 'show': '展开结构化字段', 'hide': '收起结构化字段', 'list': '列表', 'due': '到期时间', 'reminder': '提醒', 'priority': '优先级', 'tags': '标签', 'project': '项目', 'workspace': '工作区', 'create': '确认创建待办', 'cancel': '取消'}
+}
+QUICK_LONG_WORKSPACE = 'taskharbor-very-long-workspace-name-for-narrow-layout-verification'
+
+
+def check_quick_entry_layout(browser, files):
+    for theme, colors in QUICK_THEMES.items():
+        for width, height in [(320, 760), (420, 900), (760, 900), (1280, 900)]:
+            for language in ['en', 'zh-CN']:
+                labels = QUICK_LABELS[language]
+                context = browser.new_context(viewport={'width': width, 'height': height}, timezone_id='Asia/Shanghai', locale='en-US', color_scheme=theme, reduced_motion='reduce', service_workers='block')
+                context.route('**/*', lambda route: serve(route, files))
+                context.add_init_script(MOCK)
+                context.add_init_script('document.addEventListener("DOMContentLoaded",()=>{document.documentElement.className=' + json.dumps(theme) + ';for(const [key,value] of Object.entries(' + json.dumps(colors) + '))document.documentElement.style.setProperty("--orca-"+key,value)});')
+                page = context.new_page()
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(ORIGIN + '/panel/index.html')
+                page.evaluate("language => sessionStorage.setItem('prefs', JSON.stringify({language, list:'default', lists:[{id:'default',title:'Inbox'},{id:'web-list',title:'web'}]}))", language)
+                page.reload()
+                page.evaluate("name => { fixture.projects[0].workspaces.push({id:'long-w', name, kind:'worktree', branch:name, path:'/srv/'+name, uniqueId:false}); }", QUICK_LONG_WORKSPACE)
+                page.locator('[data-act="add-toggle"]').first.click()
+                dialog = page.locator('dialog.task-dialog[open]')
+                dialog.locator('[data-act="quick-toggle"]').click()
+                expect(dialog.locator('.directory-hint')).to_have_count(0)
+                source = dialog.locator('[data-input="quick-source"]')
+                expect(source).to_be_focused()
+                source.fill(f'Record login tomorrow 18:00 #bug !high @web /workspace {QUICK_LONG_WORKSPACE} remind 15m')
+                source_group = dialog.get_by_role('region', name=labels['source'])
+                summary_group = dialog.get_by_role('region', name=labels['summary'])
+                fields_group = dialog.get_by_role('region', name=labels['fields'])
+                expect(source_group.locator('h3')).to_have_text(labels['source'])
+                expect(summary_group.locator('h3')).to_have_text(labels['summary'])
+                expect(fields_group.locator('h3')).to_have_text(labels['fields'])
+                expect(dialog.locator('select')).to_have_count(0)
+                summary = summary_group.locator('.quick-summary')
+                expect(summary).to_be_visible()
+                summary_labels = summary.locator('dt').all_text_contents()
+                for label in [labels['due'], labels['reminder'], labels['priority'], labels['tags']]:
+                    assert label in summary_labels, (theme, width, language, summary_labels)
+
+                toggle = fields_group.locator('.quick-fields-toggle')
+                expect(toggle).to_have_accessible_name(labels['show'])
+                expect(toggle).to_have_attribute('aria-expanded', 'false')
+                expect(dialog.locator('#quick-fields-body')).to_be_hidden()
+                submit = dialog.locator('[data-act="form-submit"]')
+                expect(submit).to_be_visible()
+                expect(submit).to_have_text(labels['create'])
+
+                def geometry():
+                    return page.evaluate('''() => {
+                        const dialog = document.querySelector('dialog.task-dialog[open]');
+                        const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+                        const app = document.querySelector('#app');
+                        return { dialog: box(dialog), submit: box(dialog.querySelector('[data-act="form-submit"]')),
+                            dialogOverflow: dialog.scrollWidth > dialog.clientWidth,
+                            docOverflow: document.documentElement.scrollWidth > innerWidth || app.scrollWidth > app.clientWidth };
+                    }''')
+
+                facts = geometry()
+                assert not facts['dialogOverflow'] and not facts['docOverflow'], (theme, width, language, facts)
+                for name, box in [('dialog', facts['dialog']), ('submit', facts['submit'])]:
+                    assert box['left'] >= 0 and box['right'] <= width + 1 and box['top'] >= 0 and box['bottom'] <= height + 1, (theme, width, language, name, box)
+                assert facts['submit']['height'] > 0 and facts['submit']['width'] > 0
+                assert summary_group.evaluate('el => el.scrollWidth <= el.clientWidth'), (theme, width, language, 'summary overflow')
+
+                list_trigger = summary_group.locator('[data-act="pick-quick-list-toggle"]')
+                list_trigger.focus()
+                page.keyboard.press('Enter')
+                menu = dialog.locator('.picker-popover[role="menu"]')
+                expect(menu).to_be_visible()
+                expect(menu).to_have_accessible_name(labels['list'])
+                items = menu.locator('[role="menuitemradio"]')
+                expect(items.filter(has_text='Inbox')).to_have_attribute('aria-checked', 'true')
+                expect(items.filter(has_text='Inbox')).to_be_focused()
+                page.keyboard.press('End')
+                expect(items.last).to_be_focused()
+                page.keyboard.press('Home')
+                expect(items.first).to_be_focused()
+                page.keyboard.press('ArrowDown')
+                expect(items.nth(1)).to_be_focused()
+                page.keyboard.press('ArrowUp')
+                expect(items.first).to_be_focused()
+                page.keyboard.press('Escape')
+                expect(menu).to_have_count(0)
+                expect(list_trigger).to_be_focused()
+                page.keyboard.press('Space')
+                expect(menu).to_be_visible()
+                page.keyboard.press('Tab')
+                expect(menu).to_have_count(0)
+                assert dialog.evaluate('el => el.contains(document.activeElement)'), (theme, width, language, 'Tab left dialog')
+
+                ref0 = summary_group.locator('[data-act="pick-quick-reference-target-toggle"]')
+                expect(ref0).to_have_attribute('aria-haspopup', 'menu')
+                ref0.focus()
+                page.keyboard.press('Enter')
+                expect(menu).to_be_visible()
+                expect(menu).to_have_accessible_name('@web')
+                ref_items = menu.locator('[data-act="pick-quick-reference-target"]')
+                expect(ref_items.first).to_be_focused()
+                page.keyboard.press('ArrowDown')
+                expect(ref_items.nth(1)).to_be_focused()
+                page.keyboard.press('End')
+                expect(ref_items.last).to_be_focused()
+                page.keyboard.press('Home')
+                expect(ref_items.first).to_be_focused()
+                page.keyboard.press('ArrowDown')
+                page.keyboard.press('Enter')
+                expect(menu).to_have_count(0)
+                expect(summary_group.locator('[data-act="pick-quick-list-toggle"]')).to_have_text('web')
+                ref1 = summary_group.locator('[data-act="pick-quick-reference-workspace-toggle"]')
+                expect(ref1).to_be_focused()
+                assert QUICK_LONG_WORKSPACE in (ref1.get_attribute('aria-label') or '')
+
+                page.keyboard.press('Enter')
+                expect(menu).to_be_visible()
+                assert QUICK_LONG_WORKSPACE in (menu.get_attribute('aria-label') or '')
+                ref1_items = menu.locator('[data-act="pick-quick-reference-workspace"]')
+                expect(ref1_items.first).to_be_focused()
+                page.keyboard.press('End')
+                workspace_option = ref1_items.last
+                wrap = workspace_option.locator('.truncate').evaluate('''(el, name) => {
+                    const style = getComputedStyle(el), box = el.getBoundingClientRect();
+                    return { whiteSpace: style.whiteSpace, overflow: el.scrollWidth > el.clientWidth + 1, full: el.textContent.includes(name), left: box.left, right: box.right };
+                }''', QUICK_LONG_WORKSPACE)
+                assert wrap['whiteSpace'] == 'normal' and wrap['full'] and not wrap['overflow'], (theme, width, language, wrap)
+                assert wrap['left'] >= 0 and wrap['right'] <= width + 1, (theme, width, language, wrap)
+                assert menu.evaluate('el => el.scrollWidth <= el.clientWidth'), (theme, width, language, 'workspace menu overflow')
+                page.keyboard.press('Enter')
+                expect(menu).to_have_count(0)
+                summary_labels = summary.locator('dt').all_text_contents()
+                for label in [labels['project'], labels['workspace']]:
+                    assert label in summary_labels, (theme, width, language, summary_labels)
+                workspace_value = summary.locator('dd').filter(has_text=QUICK_LONG_WORKSPACE)
+                expect(workspace_value).to_be_visible()
+                assert workspace_value.evaluate('(el, name) => el.scrollWidth <= el.clientWidth + 1 && el.textContent.includes(name) && el.getBoundingClientRect().right <= innerWidth', QUICK_LONG_WORKSPACE), (theme, width, language, 'long workspace summary')
+                expect(source).to_be_focused()
+                assert dialog.evaluate("el => el.querySelectorAll('[data-act^=\"pick-quick-reference-\"]').length") == 0
+                assert page.evaluate("fixture.calls.filter(([kind])=>kind==='todo.change').length") == 0
+
+                toggle.focus()
+                page.keyboard.press('Enter')
+                expect(toggle).to_have_attribute('aria-expanded', 'true')
+                expect(toggle).to_have_accessible_name(labels['hide'])
+                expect(fields_group.locator('[data-input="task-title"]')).to_be_visible()
+                facts = geometry()
+                assert not facts['dialogOverflow'] and not facts['docOverflow'], (theme, width, language, facts)
+                for name, box in [('dialog', facts['dialog']), ('submit', facts['submit'])]:
+                    assert box['left'] >= 0 and box['right'] <= width + 1 and box['top'] >= 0 and box['bottom'] <= height + 1, (theme, width, language, name, box)
+                page.keyboard.press('Space')
+                expect(toggle).to_have_attribute('aria-expanded', 'false')
+                expect(dialog.locator('#quick-fields-body')).to_be_hidden()
+                assert not errors, errors
+                dialog.get_by_role('button', name=labels['cancel'], exact=True).click()
+                expect(dialog).to_have_count(0)
+                assert page.evaluate("fixture.calls.filter(([kind])=>kind==='todo.change').length") == 0
+                context.close()
+    print('PASS: 快速录入在 320/420/760/1280px、中英、明暗主题下语义分组、共享 Picker 键盘、长 Workspace 名称与窄屏确认动作。')
 
 
 def main(coverage=None):
@@ -2213,8 +2514,10 @@ def main(coverage=None):
             check_draft_write_order(new_page('Asia/Shanghai'))
             check_draft_json_storage(new_page('Asia/Shanghai'))
             check_preference_boundary(new_page('Asia/Shanghai'))
+            check_quick_entry_ime(new_page('Asia/Shanghai'))
             check_quick_entry(new_page('Asia/Shanghai'))
             check_quick_entry_dst(new_page('America/New_York'))
+            check_quick_entry_layout(browser, files)
             check(page)
             check_slash_selection(new_page('America/New_York'))
             saved = check_deadlines(page)

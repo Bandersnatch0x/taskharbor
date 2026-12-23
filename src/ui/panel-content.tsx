@@ -47,10 +47,18 @@ export function TaskList({ state, now }: { state: UiState; now: number }) {
   }
   if (!tasks.length) return <EmptyTasks state={state} />
   if (state.prefs.sort === 'manual' || state.screen === 'calendar' || state.screen === 'review-queue') return rows(tasks)
-  return <>{[...groupTodos(tasks)].map(([scope, items]) => <section key={scope} className="workspace-group"><div className="group-heading"><h3>{groupLabel(state.projects, items[0].binding, state.prefs.language)}</h3>{(['overdue', 'today'] as const).map(status => {
-    const count = items.filter(task => !task.done && task.archivedAt === undefined && deadlineStatus(task, now) === status).length
-    return <Action key={status} className="text-button" act="group-due" scope={scope} value={status} disabled={!count}>{t(status === 'today' ? '{count} due today' : '{count} overdue', { count })}</Action>
-  })}</div>{rows(items)}</section>)}</>
+  return <>{[...groupTodos(tasks)].map(([scope, items]) => {
+    const counts = { overdue: 0, today: 0 }
+    for (const task of items) {
+      if (task.done || task.archivedAt !== undefined) continue
+      const status = deadlineStatus(task, now)
+      if (status === 'overdue' || status === 'today') counts[status]++
+    }
+    return <section key={scope} className="workspace-group"><div className="group-heading"><h3>{groupLabel(state.projects, items[0].binding, state.prefs.language)}</h3>{(['overdue', 'today'] as const).map(status => {
+      const count = counts[status]
+      return count ? <Action key={status} className="text-button" act="group-due" scope={scope} value={status}>{t(status === 'today' ? '{count} due today' : '{count} overdue', { count })}</Action> : null
+    })}</div>{rows(items)}</section>
+  })}</>
 }
 
 // Calendar content stays behind a bounded markup boundary; React owns the shared task list.

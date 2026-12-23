@@ -93,7 +93,7 @@ export type RowAction =
   | { kind: 'delete'; id: string; before: Todo }
   | { kind: 'edit'; id: string; before: Todo; form: TaskForm }
 
-export const PICKER_FIELDS = ['priority', 'remind-before', 'deadline-offset', 'launch-project', 'launch-workspace', 'launch-agent', 'review-mode', 'move-destination'] as const
+export const PICKER_FIELDS = ['priority', 'remind-before', 'deadline-offset', 'launch-project', 'launch-workspace', 'launch-agent', 'review-mode', 'move-destination', 'quick-list', 'quick-reference-target', 'quick-reference-workspace'] as const
 export type PickerField = (typeof PICKER_FIELDS)[number]
 
 export interface Toast {

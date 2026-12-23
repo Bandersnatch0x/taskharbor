@@ -7,15 +7,15 @@ import type { PickerField, UiState } from './state.ts'
 
 export type PickerOption = { value: string; label: string; disabled?: boolean }
 
-export function Picker({ state, field, label, name = label, value, options, scope, task, describedBy, disabled }: {
+export function Picker({ state, field, label, name = label, value, options, scope, task, describedBy, disabled, placeholder, wrapOptions }: {
   state: UiState; field: PickerField; label: string; name?: string; value: string; options: readonly PickerOption[]
-  scope?: 'add' | 'edit'; task?: string; describedBy?: string; disabled?: boolean
+  scope?: 'add' | 'edit'; task?: string; describedBy?: string; disabled?: boolean; placeholder?: string; wrapOptions?: boolean
 }) {
   const anchor = useRef<HTMLDivElement>(null)
   const menuId = useId()
   const act = `pick-${field}`
   const open = !disabled && state.popover === act
-  const selected = options.find(option => option.value === value)?.label ?? ''
+  const selected = options.find(option => option.value === value)?.label ?? placeholder ?? ''
 
   useLayoutEffect(() => {
     const trigger = anchor.current?.querySelector('button')
@@ -50,7 +50,7 @@ export function Picker({ state, field, label, name = label, value, options, scop
       aria-label={`${name}: ${selected}`} aria-describedby={describedBy} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}>
       <span className="grow scope-value">{selected}</span><Glyph name="chevron" />
     </Action>
-    {open && <Menu className="picker-popover" label={name} id={menuId} popover="manual">
+    {open && <Menu className={`picker-popover${wrapOptions ? ' wrap-options' : ''}`} label={name} id={menuId} popover="manual">
       {options.map(option => <Choice key={option.value} act={act} scope={scope} task={task} value={option.value} text={option.label} checked={option.value === value} disabled={option.disabled} tabIndex={-1} radio />)}
     </Menu>}
   </div></div>

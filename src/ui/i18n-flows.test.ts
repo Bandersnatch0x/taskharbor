@@ -67,7 +67,7 @@ test('move and target selectors translate UI labels but preserve list and target
   state.row = null
   state.todos = [{ ...task, removedTarget: { binding, path: '/repo/fix', at: now, status: 'pending' } }]
   const removed = list(state, now)
-  assert.match(removed, /原目标: Review &lt;App&gt; › Fix · ssh:build · 已移除/)
+  assert.match(removed, /原目标: Review &lt;App&gt; \/ Fix · ssh:build · 已移除/)
 })
 
 const now = Date.UTC(2026, 10, 20, 6, 30)

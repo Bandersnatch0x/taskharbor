@@ -23,9 +23,7 @@ export function Navigation({ state, now }: { state: UiState; now: number }) {
   const counts = ready ? countsOf(scopedTodos(state), now) : { open: 0, done: 0, archived: 0, urgent: 0, overdue: 0, dueSoon: 0 }
   const title = currentList(state.prefs).title
   const badges = [<span key="open">{ready ? t('{count} open', { count: counts.open }) : t(loadFailed ? 'Task counts unavailable' : 'Loading…')}</span>]
-  for (const [count, key, cls] of [[counts.urgent, '{count} urgent', ''], [counts.overdue, '{count} overdue', 'overdue'], [counts.dueSoon, '{count} due soon', '']] as const) {
-    if (count) badges.push(<span key={key} className={cls || undefined}>{t(key, { count })}</span>)
-  }
+  if (counts.urgent) badges.push(<span key="urgent">{t('{count} urgent', { count: counts.urgent })}</span>)
   return <><nav className="screen-nav" aria-label={t('Views')}>
     {([['tasks', 'Tasks'], ['review-queue', 'Pending review'], ['review', 'Review']] as const).map(([value, label]) => <Action key={value} className="text-button" act="screen" value={value} aria-pressed={value === 'tasks' ? taskFilters : state.screen === value}>{t(label)}</Action>)}
     <Action className="text-button screen-calendar" act="calendar-toggle" aria-pressed={state.calendarOpen || state.screen === 'calendar'}><Glyph name="calendar" />{t('Calendar')}</Action>

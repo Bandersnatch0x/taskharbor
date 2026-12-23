@@ -10,14 +10,17 @@ import { boundProject, boundWorkspace, choiceName, LABEL_PREFIX, workspaceLabel 
 type DirectoryState = Pick<UiState, 'prefs' | 'projects' | 'projectLabels' | 'todos'>
 type Choice = { kind: 'list' | 'label' | 'project'; key: string; label: string } |
   { kind: 'workspace'; key: string; label: string; parent: string }
-type Reference = { token: string; choices: Choice[]; resolved?: true }
+export type QuickReference = { token: string; choices: Choice[]; resolved?: true }
+export const QUICK_REFERENCE_CATEGORIES = ['target', 'workspace'] as const
+export type QuickReferenceCategory = (typeof QUICK_REFERENCE_CATEGORIES)[number]
+export type QuickReferences = Partial<Record<QuickReferenceCategory, QuickReference>>
 export type QuickEntry = {
   source: string
   now: number
   form: TaskForm
   list: string
   unrecognized: string[]
-  references: Reference[]
+  references: QuickReferences
 }
 
 type ClockTime = { time: string; nextDay: boolean }
@@ -109,7 +112,7 @@ function choicesOf(marker: Extract<Marker, { kind: 'target' | 'workspace' | 'tag
 }
 
 export function parseQuickEntry(source: string, now: number, state: DirectoryState): QuickEntry {
-  const entry: QuickEntry = { source, now, form: { ...EMPTY_FORM, text: source }, list: currentList(state.prefs).id, unrecognized: [], references: [] }
+  const entry: QuickEntry = { source, now, form: { ...EMPTY_FORM, text: source }, list: currentList(state.prefs).id, unrecognized: [], references: {} }
   if (/[\r\n]/.test(source)) return entry
   const today = dayOf(now)
   const words = [...source.matchAll(/\S+/g)]
@@ -136,16 +139,15 @@ export function parseQuickEntry(source: string, now: number, state: DirectorySta
   let reminder: { index: number; value: number } | undefined
   const tags: string[] = []
   const kept = new Set<number>()
-  const referenceKinds = new Set<string>()
   const { form } = entry
   suffix.forEach(({ token, marker }, index) => {
     switch (marker.kind) {
       case 'target':
       case 'workspace': {
-        const choices = referenceKinds.has(marker.kind) ? [] : choicesOf(marker, state)
+        if (entry.references[marker.kind]) break
+        const choices = choicesOf(marker, state)
         if (!choices.length) break
-        referenceKinds.add(marker.kind)
-        entry.references.push({ token, choices })
+        entry.references[marker.kind] = { token, choices }
         return
       }
       case 'tag': tags.push(marker.value); return
@@ -188,6 +190,13 @@ export function quickTargetReady(entry: QuickEntry, state: DirectoryState): bool
   const { binding } = entry.form
   return state.prefs.lists.some(list => list.id === entry.list) &&
     (!binding || (binding.kind === 'project' ? !!boundProject(state.projects, binding) : !!boundWorkspace(state.projects, binding)))
+}
+
+export function quickReferencesReady(entry: Pick<QuickEntry, 'references'>): boolean {
+  return QUICK_REFERENCE_CATEGORIES.every(category => {
+    const reference = entry.references[category]
+    return !reference || reference.resolved === true
+  })
 }
 
 export function quickDeadlinePast(entry: QuickEntry, now: number): boolean {

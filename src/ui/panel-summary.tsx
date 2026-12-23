@@ -2,7 +2,7 @@
 import { Action, Markup } from './panel-events.tsx'
 import { Glyph, Menu, Tool } from './panel-primitives.tsx'
 import { Choice } from './panel-menus.tsx'
-import { isDueSoon, localMinute, offsetLabel } from '../core/deadline.ts'
+import { localMinute, offsetLabel } from '../core/deadline.ts'
 import { titleOf } from '../core/task-presentation.ts'
 import { effectiveLanguage, translator } from '../core/i18n.ts'
 import { reminderItems, SNOOZE_DELAYS, type ReminderEntry } from '../core/reminders.ts'
@@ -87,15 +87,13 @@ export function Summary({ state, now }: { state: UiState; now: number }) {
   const shown = taskFilters ? visibleTodos(state, now) : []
   const scoped = taskFilters ? scopedTodos(state) : []
   const counts = countsOf(scoped, now)
-  const due = scoped.filter(todo => !todo.done && todo.archivedAt === undefined && isDueSoon(todo, now))
   const views: { value: View; label: string; count: number }[] = [
     { value: 'open', label: 'Open', count: counts.open }, { value: 'done', label: 'Done', count: counts.done },
     { value: 'all', label: 'All', count: counts.open + counts.done }, { value: 'archived', label: 'Archived', count: counts.archived }
   ]
   const attention = !ready || state.screen === 'review' ? '' : targetAttention(state)
   return <><div className="ledger-centers"><ActivityCenter state={state} />{attention && <Markup html={attention} />}{state.screen !== 'review' && <ReminderCenter state={state} />}</div>
-    {taskFilters && <>{ready && due.length > 0 && <div className="due-soon-notice" role="status">{effectiveLanguage(state.prefs.language, typeof document === 'undefined' ? 'en' : navigator.language) === 'en' ? due.length + (due.length === 1 ? ' to-do due soon' : ' to-dos due soon') : t('{count} to-do(s) due soon', { count: due.length })} · {titleOf(due[0])}</div>}
-      <section className="task-filters"><Markup html={scopeCascade(state)} /><div className="projection-controls"><div className="status-tabs" role="group" aria-label={t('Task status')}>
+    {taskFilters && <><section className="task-filters"><Markup html={scopeCascade(state)} /><div className="projection-controls"><div className="status-tabs" role="group" aria-label={t('Task status')}>
         {views.map(view => <Action key={view.value} className="text-button status-tab" act="tab" value={view.value} aria-pressed={view.value === state.prefs.view}>{t(view.label)}{ready && <span className="count">{view.value === state.prefs.view ? shown.length : view.count}</span>}</Action>)}
       </div><div className="order-picker anchor picker-anchor"><span className="field-label">{t('Sort')}</span>
         <Action className="field picker-trigger" act="pick-sort-toggle" popup="menu" aria-label={`${t('Sort')}: ${t(SORT_LABELS[state.prefs.sort])}`} aria-haspopup="menu" aria-expanded={state.popover === 'pick-sort'}>

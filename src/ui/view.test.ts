@@ -108,6 +108,36 @@ test('pending review collects unique actionable turns across lists and shows eac
   }
 })
 
+test('Project-only Todo labels show the workspace state once on the card', () => {
+  const project: OrcaProject = { hostId: 'local', id: 'notes', name: 'Notes', kind: 'folder', path: '/notes', workspaces: [] }
+  const todo: Todo = { id: 'project-only', text: 'Use the Project folder', done: false, createdAt: 1,
+    binding: { kind: 'project', hostId: 'local', projectId: project.id, projectName: project.name } }
+  const html = list(stateOf({ projects: [project], todos: [todo], prefs: { ...DEFAULT_PREFS, language: 'en', scope: 'all' } }), NOW)
+  const card = html.match(/<li\b[^>]*data-id="project-only"[\s\S]*?<\/li>/)?.[0] ?? ''
+  const expected = 'Notes · local · No workspace selected'
+  assert.equal(count(html, '<h3>' + expected + '</h3>'), 1)
+  assert.equal(count(card, expected), 1)
+  assert.equal(count(card, 'No workspace selected'), 1)
+})
+
+test('flat Todo cards expose only the existing toolbar landmark', () => {
+  const todo: Todo = { id: 'flat-landmark', text: 'Keep one card landmark', done: false, createdAt: 1,
+    completionPolicy: 'review_required', agent: { terminalId: 'term_1', title: 'Agent', sentAt: 7, startedAt: 20,
+      state: 'done', outcome: 'success', outcomeAt: 30, settled: true, review: { status: 'pending', at: 30 } } }
+  const views = [
+    stateOf({ todos: [todo], prefs: { ...DEFAULT_PREFS, sort: 'manual' } }),
+    stateOf({ todos: [todo], screen: 'review-queue' }),
+  ]
+  for (const state of views) {
+    const html = list(state, NOW)
+    const card = html.match(/<li\b[^>]*data-id="flat-landmark"[\s\S]*?<\/li>/)?.[0] ?? ''
+    assert.ok(card)
+    assert.equal(count(card, '<div class="record-heading"'), 1)
+    assert.equal(count(card, '<header class="record-toolbar"'), 1)
+    assert.equal(count(card, '<header'), 1)
+  }
+})
+
 test('the pending review toggle leaves the current draft and task scope intact', () => {
   const state = stateOf({ prefs: { ...DEFAULT_PREFS, language: 'en', scope: 'current' } })
   const session = panelSession(state, () => {})
@@ -163,7 +193,7 @@ test('add and edit workspace menus select by host identity rather than a shared 
       assert.ok(closed.includes('aria-label="Project: Reconciliation'))
       assert.ok(closed.includes(`aria-label="Workspace: ${chosen}`))
     }
-    if (hostId === 'ssh:build') assert.ok(list(stateOf({ projects, todos: [task] }), NOW).includes('Reconciliation › paired-ledger · ssh:build'))
+    if (hostId === 'ssh:build') assert.ok(list(stateOf({ projects, todos: [task] }), NOW).includes('Reconciliation / paired-ledger · ssh:build'))
   }
 })
 
@@ -233,9 +263,9 @@ test('workspace navigation requires a listed unique target while an unlisted bin
   const todo: Todo = { id: 'bound-record', text: 'Verify the evidence', done: false, createdAt: 1,
     binding: { kind: 'workspace', hostId: 'local', projectId: 'audit-project', projectName: 'Audit', workspaceId: 'audit-branch', workspaceName: 'Evidence' } }
   const bound = list(stateOf({ projects, todos: [todo] }), NOW)
-  assert.ok(control(bound, 'jump').includes('data-id="bound-record"') && bound.includes('Audit › Evidence'))
+  assert.ok(control(bound, 'jump').includes('data-id="bound-record"') && bound.includes('Audit / Evidence'))
   const offline = list(stateOf({ todos: [todo], projects: [] }), NOW)
-  assert.ok(offline.includes('Audit › Evidence · not listed') && !offline.includes('data-act="jump"'))
+  assert.ok(offline.includes('Audit / Evidence · local · not listed') && !offline.includes('data-act="jump"'))
 })
 
 test('both card decisions retain the same rendered chat identity and round', () => {
@@ -349,7 +379,8 @@ test('navigation reflects derived counts, filter state and editable titles witho
   ]
   const state = stateOf({ todos: tasks, prefs: { ...DEFAULT_PREFS, lists: [{ id: 'default', title: 'Research <draft>' }] } })
   const html = header(state, NOW)
-  for (const text of ['2 open', '1 urgent', '1 overdue', 'Research &lt;draft&gt;']) assert.ok(html.includes(text), text)
+  for (const text of ['2 open', '1 urgent', 'Research &lt;draft&gt;']) assert.ok(html.includes(text), text)
+  assert.ok(!html.includes('1 overdue'))
   assert.ok(!html.includes('Research <draft>'))
   assert.ok(control(html, 'search-toggle').includes('aria-expanded="false"'))
   assert.ok(control(header({ ...state, searching: true }, NOW), 'search-toggle').includes('aria-label="Close search"'))
@@ -466,6 +497,28 @@ test('card state controls and escaping hold across active, completed and archive
   }
 })
 
+test('task cards put the title and completion control before the action row', () => {
+  const task: Todo = { id: 'hierarchy', text: 'Review the task\nKeep the body visible\n- [ ] First item\n- [ ] Second item', done: false, createdAt: NOW }
+  const html = list(stateOf({ todos: [task] }), NOW)
+  const title = html.indexOf('class="md record-content"')
+  const done = html.indexOf('data-act="done"')
+  const actions = html.indexOf('class="record-toolbar"')
+  assert.ok(title >= 0 && done >= 0 && actions >= 0, html)
+  assert.ok(title < actions && done < actions)
+  assert.ok(html.includes('Keep the body visible'))
+  assert.ok(html.includes('data-box="0"') && html.includes('data-box="1"'))
+  assert.equal((html.match(/data-box="0"/g) ?? []).length, 1)
+})
+
+test('group deadline controls omit zero counts while retaining non-zero filters', () => {
+  const binding = { kind: 'workspace' as const, hostId: 'local', projectId: 'p', projectName: 'Project', workspaceId: 'w', workspaceName: 'Workspace' }
+  const task: Todo = { id: 'grouped', text: 'Grouped task', done: false, createdAt: 1, due: '1970-01-11', binding }
+  const html = list(stateOf({ todos: [task] }), NOW)
+  assert.equal((html.match(/data-act="group-due"/g) ?? []).length, 1)
+  assert.ok(html.includes('1 due today'))
+  assert.ok(!html.includes('0 overdue') && !html.includes('0 due today'))
+})
+
 test('metadata combines progress and Agent facts without promoting an idle observation into a completed run', () => {
   const task: Todo = { id: 'metadata', text: 'Checklist\n- [x] Received\n- [ ] Check\n- [ ] Close', done: false, createdAt: NOW,
     tags: ['Audit<external>'], project: 'Text label', due: addDays(dayOf(NOW), 1), origin: 'agent',
@@ -482,7 +535,7 @@ test('metadata combines progress and Agent facts without promoting an idle obser
 test('folding thresholds and empty messages are explicit across record and filter boundaries', () => {
   for (const [text, expected] of [['x'.repeat(480), false], ['x'.repeat(481), true], [Array(8).fill('line').join('\n'), false], [Array(9).fill('line').join('\n'), true]] as const) assert.equal(isLong(text), expected)
   const task: Todo = { id: 'long', text: 'content '.repeat(90), done: false, createdAt: NOW }
-  assert.ok(list(stateOf({ todos: [task] }), NOW).includes('class="md folded"'))
+  assert.ok(list(stateOf({ todos: [task] }), NOW).includes('class="md record-content folded"'))
   assert.ok(list(stateOf({ todos: [task], expanded: [task.id] }), NOW).includes('Show less'))
   for (const [state, label] of [
     [stateOf({ todos: [] }), 'Start your task ledger'],

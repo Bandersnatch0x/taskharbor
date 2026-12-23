@@ -958,19 +958,6 @@ const formCommands: Record<string, Command> = {
     publish()
     focusField(state.quick ? 'quick-source' : 'task-title', 'add')
   },
-  'quick-choice': ({ control }) => {
-    if (!(control instanceof HTMLSelectElement)) return
-    session.quickChoice(Number(control.dataset.quickReference), control.value)
-    publish()
-    const next = host.querySelector<HTMLElement>('select[data-quick-reference]:not(:disabled)')
-    if (next) next.focus()
-    else focusField('task-title', 'add')
-  },
-  'quick-list': ({ control }) => {
-    if (!(control instanceof HTMLSelectElement)) return
-    session.quickList(control.value)
-    publish()
-  },
   'dialog-close': ({ scope }) => { if (scope) closeForm(scope); else dismissRow() },
   'row-close': dismissRow,
   'edit': ({ task }) => editTask(task),
@@ -1199,6 +1186,8 @@ const inputContext: PanelInputContext = {
   inputText: field => textCommands.input(field),
   renameValue: value => session.renameValue(value),
   grow,
+  quickList: list => session.quickList(list),
+  quickChoice: (category, value) => session.quickChoice(category, value),
 }
 
 // --- start ---------------------------------------------------------------------------------

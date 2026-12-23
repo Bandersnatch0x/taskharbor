@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { Fragment, useCallback, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import * as Dialog from 'radix-ui/dialog'
 import { translator } from '../core/i18n.ts'
 import { deadlineReady, localInstants, localMinute, offsetLabel, REMINDER_MINUTES, reminderTime, validInstant } from '../core/deadline.ts'
@@ -10,10 +10,10 @@ import { boundProject, boundWorkspace, choiceName, workspaceLabel, LABEL_PREFIX 
 import type { TaskForm, UiState, RowAction } from './state.ts'
 import { projectChoices } from './task-query.ts'
 import { drawings } from './icons.ts'
-import { Action, usePanelEvents } from './panel-events.tsx'
-import { Picker } from './panel-picker.tsx'
+import { Action, usePanelEvents, type ValueControl } from './panel-events.tsx'
+import { Picker, type PickerOption } from './panel-picker.tsx'
 import { Menu } from './panel-primitives.tsx'
-import { quickDeadlinePast, quickTargetReady } from './quick-entry.ts'
+import { QUICK_REFERENCE_CATEGORIES, quickDeadlinePast, quickReferencesReady, quickTargetReady } from './quick-entry.ts'
 
 type Kinds = readonly { value: string; label: string }[]
 type Scope = 'add' | 'edit'
@@ -23,17 +23,35 @@ type T = ReturnType<typeof translator>
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="form-field"><span className="field-label">{label}</span>{children}</label>
 }
-function Input({ value, className = '', ...props }: Omit<ComponentProps<'input'>, 'value'> & { value: string }) {
+function useTextControl<T extends ValueControl>(value: string) {
   const events = usePanelEvents()
-  const ref = useRef<HTMLInputElement>(null)
-  useLayoutEffect(() => { if (ref.current && ref.current.value !== value) ref.current.value = value }, [value])
-  return <input {...props} ref={ref} defaultValue={value} className={`field ${className}`} onInput={event => events?.input(event.currentTarget)} />
+  const ref = useRef<T>(null)
+  const committed = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (ref.current && ref.current.value !== value) ref.current.value = value
+    if (committed.current !== value) committed.current = undefined
+  }, [value])
+  return {
+    ref,
+    onInput: ({ nativeEvent, currentTarget }: React.InputEvent<T>) => {
+      if (nativeEvent.isComposing) return
+      const duplicate = committed.current === currentTarget.value
+      committed.current = undefined
+      if (!duplicate) events?.input(currentTarget)
+    },
+    onCompositionEnd: ({ currentTarget }: React.CompositionEvent<T>) => {
+      committed.current = currentTarget.value
+      events?.input(currentTarget)
+    },
+  }
+}
+function Input({ value, className = '', ...props }: Omit<ComponentProps<'input'>, 'value'> & { value: string }) {
+  const control = useTextControl<HTMLInputElement>(value)
+  return <input {...props} defaultValue={value} className={`field ${className}`} {...control} />
 }
 function Textarea({ value, ...props }: Omit<ComponentProps<'textarea'>, 'value'> & { value: string }) {
-  const events = usePanelEvents()
-  const ref = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => { if (ref.current && ref.current.value !== value) ref.current.value = value }, [value])
-  return <textarea {...props} ref={ref} defaultValue={value} className="field textarea" onInput={event => events?.input(event.currentTarget)} />
+  const control = useTextControl<HTMLTextAreaElement>(value)
+  return <textarea {...props} defaultValue={value} className="field textarea" {...control} />
 }
 function Button({ className = '', ...props }: ComponentProps<typeof Action>) {
   return <Action {...props} className={`button ${className}`} />
@@ -76,18 +94,31 @@ function WorkspacePicker({ state, form, scope, t }: { state: UiState; form: Task
     </Menu>}
   </div></Field>
 }
+function deadlineNotice(deadline: TaskForm['deadline'], t: T) {
+  const local = deadline.kind === 'instant' ? localMinute(deadline.at) : deadline.kind === 'time' ? deadline.local : ''
+  const candidates = localInstants(local)
+  const invalid = !!local && !candidates.length
+  const hint = !local ? '' : candidates.length > 1 ? t('This clock time occurs twice. Choose an offset.') :
+    invalid ? t('This time does not exist in {zone}. Choose another time.', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }) : ''
+  return { local, candidates, invalid, hint }
+}
+function quickDeadlineBlocker(deadline: TaskForm['deadline'], t: T): string {
+  if (deadlineReady(deadline)) return ''
+  const notice = deadlineNotice(deadline, t)
+  return notice.invalid ? notice.hint : ''
+}
 function Deadline({ state, form, scope, t }: { state: UiState; form: TaskForm; scope: Scope; t: T }) {
   const d = form.deadline
   if (d.kind === 'day') return <Field label={t('Due time')}><Input type="date" className="date" data-input="due" data-scope={scope} aria-label={t('Due time')} value={d.day} /></Field>
-  const local = d.kind === 'instant' ? localMinute(d.at) : d.kind === 'time' ? d.local : ''
-  const candidates = localInstants(local)
-  const invalid = !!local && !candidates.length
-  const hint = !local ? '' : candidates.length > 1 ? t('This clock time occurs twice. Choose an offset.') : invalid ? t('This time does not exist in {zone}. Choose another time.', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }) : ''
+  const { local, candidates, invalid, hint } = deadlineNotice(d, t)
   return <><Field label={t('Due time')}><Input type="datetime-local" data-input="deadline-local" data-scope={scope} aria-label={t('Due time')} aria-invalid={invalid} aria-describedby={hint ? `deadline-hint-${scope}` : undefined} value={local} /></Field>
     {candidates.length > 1 && <Picker state={state} scope={scope} field="deadline-offset" label={t('UTC offset')}
       value={d.kind === 'instant' ? String(candidates.find(at => Math.floor(at / 60000) === Math.floor(d.at / 60000)) ?? '') : ''}
       options={[{ value: '', label: t('Choose offset…') }, ...candidates.map(at => ({ value: String(at), label: offsetLabel(at) }))]} />}
     {hint && <span className="hint" id={`deadline-hint-${scope}`} role="status">{hint}</span>}</>
+}
+function reminderLabel(minutes: number, t: T): string {
+  return minutes === 0 ? t('At deadline') : minutes === 60 ? t('1 hour before') : minutes === 1440 ? t('24 hours before') : t('{count} minutes before', { count: minutes })
 }
 function Reminder({ state, form, scope, t }: { state: UiState; form: TaskForm; scope: Scope; t: T }) {
   const d = form.deadline
@@ -98,43 +129,84 @@ function Reminder({ state, form, scope, t }: { state: UiState; form: TaskForm; s
   return <><Picker state={state} scope={scope} field="remind-before" label={t('Reminder')} name={t('Reminder timing')} describedBy={`remind-at-${scope}`} value={String(minutes ?? '')}
     options={[{ value: '', label: t('No reminder') }, ...REMINDER_MINUTES.map(m => ({
       value: String(m), disabled: d.kind === 'instant' && !validInstant(reminderTime(d.at, m)),
-      label: m === 0 ? t('At deadline') : m === 60 ? t('1 hour before') : m === 1440 ? t('24 hours before') : t('{count} minutes before', { count: m })
+      label: reminderLabel(m, t)
     }))]} /><span className="hint" id={`remind-at-${scope}`} role="status">{hint}</span></>
 }
+type QuickRow = { label: string; value: string }
+function quickRows(state: UiState, form: TaskForm, t: T): QuickRow[] {
+  const rows: QuickRow[] = []
+  const { deadline } = form
+  if (deadline.kind === 'day') rows.push({ label: t('Due time'), value: deadline.day })
+  else if (deadline.kind === 'instant') rows.push({ label: t('Due time'), value: localMinute(deadline.at).replace('T', ' ') })
+  else if (deadline.kind === 'time') rows.push({ label: t('Due time'), value: deadline.local.replace('T', ' ') })
+  if (form.remindBeforeMinutes !== undefined && (deadline.kind === 'instant' || deadline.kind === 'time')) {
+    rows.push({ label: t('Reminder'), value: reminderLabel(form.remindBeforeMinutes, t) })
+  }
+  if (form.priority !== 'none') rows.push({ label: t('Priority'), value: t(PRIORITY_LABELS[form.priority]) })
+  const tags = form.tags.split(/[\s,]+/).filter(Boolean)
+  if (tags.length) rows.push({ label: t('Tags'), value: tags.map(tag => `#${tag}`).join(' ') })
+  const binding = form.binding
+  if (binding) {
+    rows.push({ label: t('Project'), value: `${binding.projectName}${boundProject(state.projects, binding) ? ` · ${binding.hostId}` : ` (${t('not listed')})`}` })
+    if (binding.kind === 'workspace') rows.push({ label: t('Workspace'), value: binding.workspaceName })
+  } else if (form.custom) rows.push({ label: t('Project'), value: form.customProject || t('Other name…') })
+  else if (form.project) rows.push({ label: t('Project'), value: form.project })
+  return rows
+}
 function QuickPreview({ state, t }: { state: UiState; t: T }) {
-  const events = usePanelEvents()
   const quick = state.quick!
+  const rows = quickRows(state, quick.form, t)
+  const deadlineBlocker = quickDeadlineBlocker(quick.form.deadline, t)
   const binding = quick.form.binding
   const parent = binding && projectKey(binding.hostId, binding.projectId)
+  const missingList = !state.prefs.lists.some(list => list.id === quick.list)
+  const listOptions: PickerOption[] = state.prefs.lists.map(list => ({ value: list.id, label: list.title }))
   return <>
-    <Field label={t('Quick entry text')}><Textarea rows={2} data-input="quick-source" data-scope="add" value={quick.source}
-      placeholder={t('Fix login tomorrow 18:00 #bug !high')} aria-describedby="quick-entry-help" /></Field>
-    <span className="hint" id="quick-entry-help">{t('Put markers at the end of one line, separated by spaces. Editing this text rebuilds the preview.')}</span>
-    <div role="status" className="hint">
-      {quick.unrecognized.length > 0 && <div>{t('Kept in text: {tokens}', { tokens: quick.unrecognized.join(' · ') })}</div>}
-      {quickDeadlinePast(quick, Date.now()) && <div>{t('This deadline is in the past.')}</div>}
-      {!quickTargetReady(quick, state) && <div>{t('The selected list or target is no longer available. Choose another.')}</div>}
-    </div>
-    {quick.references.map((ref, index) => {
-      if (ref.resolved) return null
-      const workspace = ref.choices[0].kind === 'workspace'
-      const waiting = workspace && quick.references.some(other => other !== ref && !other.resolved)
-      return <Field key={index} label={ref.token}><select className="field" data-quick-reference={index} value="" disabled={waiting}
-        onChange={event => events?.action('quick-choice', event.currentTarget)}>
-        <option value="" disabled>{t(waiting ? 'Resolve the list or project first' : ref.choices.length > 1 ? 'Multiple matches. Choose one…' : 'Choose a match…')}</option>
-        <option value="keep">{t('Keep as text')}</option>
-        {ref.choices.map((choice, position) => <option key={position} value={position}
-          disabled={choice.kind === 'workspace' && (parent ? choice.parent !== parent : !!quick.form.project || quick.form.custom)}>
-          {choice.kind === 'list' ? t('List: {name}', { name: choice.label }) :
-            choice.kind === 'label' ? t('Project label: {name}', { name: choice.label }) : choice.label}
-        </option>)}
-      </select></Field>
-    })}
-    <Field label={t('List')}><select className="field" value={quick.list} onChange={event => events?.action('quick-list', event.currentTarget)}>
-      {!state.prefs.lists.some(list => list.id === quick.list) && <option value={quick.list} disabled>{t('Choose a list…')}</option>}
-      {state.prefs.lists.map(list => <option key={list.id} value={list.id}>{list.title}</option>)}
-    </select></Field>
+    <section className="quick-group" aria-labelledby="quick-source-heading">
+      <h3 className="quick-group-title" id="quick-source-heading">{t('Source text')}</h3>
+      <Field label={t('Quick entry text')}><Textarea rows={2} data-input="quick-source" data-scope="add" value={quick.source}
+        placeholder={t('Fix login tomorrow 18:00 #bug !high')} aria-describedby="quick-entry-help" /></Field>
+      <span className="hint" id="quick-entry-help">{t('Put markers at the end of one line, separated by spaces. Editing this text rebuilds the preview.')}</span>
+    </section>
+    <section className="quick-group" aria-labelledby="quick-summary-heading">
+      <h3 className="quick-group-title" id="quick-summary-heading">{t('Parsed summary')}</h3>
+      {rows.length > 0 && <dl className="quick-summary">{rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>}
+      <div role="status" className="hint">
+        {deadlineBlocker && <div id="quick-deadline-blocker">{deadlineBlocker}</div>}
+        {quick.unrecognized.length > 0 && <div>{t('Kept in text: {tokens}', { tokens: quick.unrecognized.join(' · ') })}</div>}
+        {quickDeadlinePast(quick, Date.now()) && <div>{t('This deadline is in the past.')}</div>}
+        {!quickTargetReady(quick, state) && <div>{t('The selected list or target is no longer available. Choose another.')}</div>}
+      </div>
+      {QUICK_REFERENCE_CATEGORIES.map(category => {
+        const reference = quick.references[category]
+        if (!reference || reference.resolved) return null
+        const workspace = category === 'workspace'
+        const waiting = workspace && !!quick.references.target && !quick.references.target.resolved
+        const placeholder = t(waiting ? 'Resolve the list or project first' : reference.choices.length > 1 ? 'Multiple matches. Choose one…' : 'Choose a match…')
+        const options: PickerOption[] = [{ value: 'keep', label: t('Keep as text') }, ...reference.choices.map((choice, position) => ({
+          value: String(position),
+          disabled: choice.kind === 'workspace' && (parent ? choice.parent !== parent : !!quick.form.project || quick.form.custom),
+          label: choice.kind === 'list' ? t('List: {name}', { name: choice.label }) :
+            choice.kind === 'label' ? t('Project label: {name}', { name: choice.label }) : choice.label
+        }))]
+        return <Picker key={category} state={state} scope="add" field={`quick-reference-${category}`} label={reference.token} value="" options={options}
+          disabled={waiting} placeholder={placeholder} wrapOptions />
+      })}
+      <Picker state={state} scope="add" field="quick-list" label={t('List')} value={quick.list} options={listOptions}
+        placeholder={missingList ? t('Choose a list…') : undefined} wrapOptions />
+    </section>
   </>
+}
+function QuickFields({ t, children }: { t: T; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <section className="quick-group quick-fields" aria-labelledby="quick-fields-heading">
+    <div className="quick-fields-head">
+      <h3 className="quick-group-title" id="quick-fields-heading">{t('Structured fields')}</h3>
+      <button type="button" className="text-button quick-fields-toggle" aria-expanded={open} aria-controls="quick-fields-body"
+        onClick={() => setOpen(value => !value)}>{t(open ? 'Hide structured fields' : 'Show structured fields')}</button>
+    </div>
+    <div className="quick-fields-body" id="quick-fields-body" hidden={!open}>{children}</div>
+  </section>
 }
 
 export function TaskFields({ state, form, scope }: { state: UiState; form: TaskForm; scope: Scope }) {
@@ -142,11 +214,9 @@ export function TaskFields({ state, form, scope }: { state: UiState; form: TaskF
   const [title, ...details] = form.text.split('\n')
   const busy = state.savingForms.includes(scope)
   const quick = scope === 'add' ? state.quick : undefined
-  const needsTarget = quick && (quick.references.some(ref => !ref.resolved) || !quickTargetReady(quick, state))
-  return <div className="form" data-scope={scope}><div className="dialog-content" inert={!!quick && busy}>
-    {scope === 'add' && <div><Button className="ghost" act="quick-toggle" disabled={busy}>{t(quick ? 'Structured form' : 'Quick entry')}</Button></div>}
-    {quick && <QuickPreview state={state} t={t} />}
-    <Fragment key={quick?.source}>
+  const needsTarget = quick && (!quickReferencesReady(quick) || !quickTargetReady(quick, state))
+  const deadlineBlocker = quick ? quickDeadlineBlocker(form.deadline, t) : ''
+  const fields = <Fragment key={quick?.source}>
     <Field label={t('Task title (required)')}><Input data-input="task-title" data-scope={scope} aria-label={t('Task title')} aria-invalid={!title.trim()} placeholder={t('A short task title')} required value={title} /></Field>
     <Field label={t('Task content')}><Textarea rows={3} data-input="text" data-scope={scope} aria-label={t('Task content')} placeholder={t('Details or a checklist. Type / for formatting.')} value={details.join('\n')} /></Field>
     <Field label={t('Acceptance criteria (optional)')}><Textarea rows={2} data-input="acceptance" data-scope={scope} aria-label={t('Acceptance criteria (optional)')} placeholder={t('What must be true when this task is finished?')} value={form.acceptance ?? ''} /></Field>
@@ -158,7 +228,11 @@ export function TaskFields({ state, form, scope }: { state: UiState; form: TaskF
       options={(['none', ...PRIORITIES.filter(p => p !== 'none')] as const).map(p => ({ value: p, label: t(PRIORITY_LABELS[p]) }))} />
       <Field label={t('Tags')}><Input data-input="tags" data-scope={scope} aria-label={t('Tags')} placeholder={t('Tags, e.g. bug, idea')} autoComplete="off" spellCheck={false} value={form.tags} /></Field></div>
     </Fragment>
-  </div><div className="form-actions"><Button className="ghost" act="form-cancel" scope={scope} disabled={busy}>{t('Cancel')}</Button><Button className="primary" act="form-submit" scope={scope} disabled={busy || !title.trim() || !deadlineReady(form.deadline) || needsTarget}>{t(busy ? 'Saving…' : quick ? 'Create to-do' : scope === 'add' ? 'Add' : 'Save')}</Button></div></div>
+  return <div className="form" data-scope={scope}><div className="dialog-content" inert={!!quick && busy}>
+    {scope === 'add' && <div><Button className="ghost" act="quick-toggle" disabled={busy}>{t(quick ? 'Structured form' : 'Quick entry')}</Button></div>}
+    {quick && <QuickPreview state={state} t={t} />}
+    {quick ? <QuickFields t={t}>{fields}</QuickFields> : fields}
+  </div><div className="form-actions"><Button className="ghost" act="form-cancel" scope={scope} disabled={busy}>{t('Cancel')}</Button><Button className="primary" act="form-submit" scope={scope} aria-describedby={deadlineBlocker ? 'quick-deadline-blocker' : undefined} disabled={busy || !title.trim() || !deadlineReady(form.deadline) || needsTarget}>{t(busy ? 'Saving…' : quick ? 'Create to-do' : scope === 'add' ? 'Add' : 'Save')}</Button></div></div>
 }
 export function LaunchFields({ state, action, kinds }: { state: UiState; action: Extract<RowAction, { kind: 'launch' }>; kinds: Kinds }) {
   const t = translator(state.prefs.language)

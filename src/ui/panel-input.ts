@@ -3,6 +3,7 @@ import { PRIORITIES } from '../core/types.ts'
 import type { TaskForm, UiState, PickerField } from './state.ts'
 import { defaultLaunchWorkspace, selectProject, selectWorkspace } from './target.ts'
 import type { ValueControl } from './panel-events.tsx'
+import type { QuickReferenceCategory } from './quick-entry.ts'
 
 export interface PanelInputContext {
   state: UiState
@@ -16,6 +17,8 @@ export interface PanelInputContext {
   inputText: (field: HTMLTextAreaElement) => void
   renameValue: (value: string) => void
   grow: (textarea: HTMLTextAreaElement) => void
+  quickList: (list: string) => void
+  quickChoice: (category: QuickReferenceCategory, value: string) => void
 }
 
 function changeDeadline(field: 'due' | 'deadline-local' | 'deadline-offset', value: string, scope: string, context: PanelInputContext): void {
@@ -117,6 +120,20 @@ export function handlePickerSelection(field: PickerField, value: string, scope: 
         if (field === 'launch-agent') context.setPrefs({ agentKind: value })
       }
       break
+    case 'quick-list':
+      if (state.quick) { context.quickList(value); context.publish() }
+      return
+    case 'quick-reference-target':
+    case 'quick-reference-workspace': {
+      if (!state.quick) break
+      const category: QuickReferenceCategory = field === 'quick-reference-target' ? 'target' : 'workspace'
+      context.quickChoice(category, value)
+      context.publish()
+      const next = context.host.querySelector<HTMLElement>('button[data-act^="pick-quick-reference-"]:not(:disabled)') ??
+        context.host.querySelector<HTMLElement>('[data-input="quick-source"]')
+      next?.focus({ preventScroll: true })
+      return
+    }
   }
   context.publish()
 }

@@ -41,6 +41,7 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .button { padding: 6px 12px; font-weight: 500; border: 1px solid var(--line); }
 .button:not(.primary):not(.danger):hover:not(:disabled) { background: var(--subtle-strong); }
 .button.primary { color: var(--orca-primary-foreground); background: var(--accent); border-color: var(--accent); }
+.button.review-accept { color: var(--success); border-color: var(--success); background: transparent; }
 .button.danger { background: var(--urgent); color: var(--orca-destructive-foreground, var(--orca-background, #111)); border-color: var(--urgent); }
 .text-button.danger, .menu-item.danger { color: var(--urgent); }
 :is(.icon-button, .text-button, .button.ghost, .choice):not(:disabled):hover { background: var(--subtle-strong); color: var(--orca-foreground); }
@@ -79,7 +80,7 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .task-entry-toolbar .grow { flex: 1; }
 .utility-bar { align-self: start; flex-wrap: wrap; }
 .utility-bar .anchor { position: relative; }
-.add-task, .task-entry-toolbar [data-act='add-toggle'] { color: var(--accent); background: var(--accent-wash); }
+.add-task, .task-entry-toolbar [data-act='add-toggle'] { color: var(--orca-primary-foreground); background: var(--accent); border-color: var(--accent); }
 .rename-session .title-input { min-inline-size: 0; max-inline-size: 100%; field-sizing: content; inline-size: 100%; border: 0; border-block-end: 1px solid var(--orca-ring); background: transparent; font-size: 16px; font-weight: 650; }
 .utility-bar { flex-wrap: wrap; }
 .utility-bar > .text-button { min-block-size: 28px; }
@@ -107,7 +108,6 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .count { font-size: 10px; font-variant-numeric: tabular-nums; opacity: .8; }
 .confirm { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .summary > .anchor { margin-inline-start: auto; }
-.due-soon-notice { color: var(--high); padding: 4px var(--pad); font-size: 12px; overflow-wrap: anywhere; }
 
 /* Menu surfaces and item states. Native-center viewport coordinates belong to JS. */
 .popover, .center-popover { border: 1px solid var(--line); border-radius: 10px; background: var(--orca-popover); color: var(--orca-popover-foreground); box-shadow: 0 8px 28px rgb(0 0 0 / .2); }
@@ -144,6 +144,17 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .form-row:has(> .hint) { grid-template-columns: minmax(0, 1fr); }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-block-start: 1px solid var(--line); flex-shrink: 0; }
 .form-actions > .hint { flex: 1; font-size: 11px; }
+.quick-group { display: grid; gap: 8px; min-inline-size: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--subtle); }
+.quick-group-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); }
+.quick-group .field-label, .quick-group .hint { overflow-wrap: anywhere; }
+.quick-summary { display: grid; gap: 4px 10px; min-inline-size: 0; margin: 0; }
+.quick-summary > div { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 8px; align-items: baseline; min-inline-size: 0; }
+.quick-summary dt { color: var(--dim); font-size: 11px; white-space: nowrap; }
+.quick-summary dd { min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
+.quick-fields-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; min-inline-size: 0; }
+.quick-fields-toggle { min-block-size: 24px; padding-inline: 4px; }
+.quick-fields-body { display: grid; gap: 14px; min-inline-size: 0; padding-block-start: 4px; }
+.picker-popover.wrap-options .menu-item .truncate { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .dialog-notices { max-block-size: 25dvh; overflow: auto; flex-shrink: 0; }
 .dialog-notices #toast { max-block-size: none; }
 .task-dialog .slash-popover { position: fixed; inset-inline-end: auto; min-inline-size: 0; }
@@ -177,15 +188,19 @@ button { cursor: pointer; padding: 0; border: 0; background: transparent; }
 .row:is(.drop-before, .drop-after)::after { content: ''; position: absolute; inset-inline: 0; block-size: 3px; background: var(--accent); pointer-events: none; border-radius: 2px; }
 .row.drop-before::after { inset-block-start: -7px; }
 .row.drop-after::after { inset-block-end: -7px; }
-.record-toolbar, .record-body, .record-facts, .record-operation { grid-column: 1 / -1; min-inline-size: 0; }
-.record-toolbar, .record-commands, .record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.record-heading, .record-copy, .record-toolbar, .record-facts, .record-operation { grid-column: 1 / -1; min-inline-size: 0; }
+.record-heading, .record-toolbar, .record-commands, .record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.record-heading { align-items: flex-start; }
+.record-heading > .icon-button { flex: none; margin-block-start: 2px; }
+.record-copy { flex: 1; min-inline-size: 0; }
+.record-content > :first-child { margin-block-start: 0; }
+.record-content.folded { max-block-size: 12.4em; overflow: hidden; mask-image: linear-gradient(#000 80%, transparent); }
 .record-actions { flex: 1; min-inline-size: 0; flex-wrap: nowrap; }
 .record-actions > :is(.record-menu, .grip) { flex: none; }
 .record-commands { margin-inline-start: auto; min-inline-size: 0; }
 .record-commands > .button { min-block-size: 32px; padding-block: 4px; }
 .record-actions > .record-menu { margin-inline-start: auto; }
 .record-actions:has(.record-commands) > .record-menu { margin-inline-start: 0; }
-.record-body { min-inline-size: 0; }
 .record-facts { display: grid; gap: 2px; }
 .record-operation { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--subtle); overflow-wrap: anywhere; }
 .record-operation > header { display: flex; align-items: center; gap: 8px; }
@@ -260,7 +275,6 @@ button.due:hover, .binding-line[data-act]:hover { text-decoration: underline; }
 .md pre code { padding: 0; background: transparent; }
 .md blockquote { margin-inline: 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--line); color: var(--dim); }
 .md a { color: var(--accent); text-underline-offset: 2px; }
-.md.folded { max-block-size: 12.4em; overflow: hidden; mask-image: linear-gradient(#000 80%, transparent); }
 .fold-toggle { font-size: 11px; min-block-size: 24px; padding-inline: 0; }
 
 /* Feedback remains in layout and can be moved into a dialog without losing controls. */

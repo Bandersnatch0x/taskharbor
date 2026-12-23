@@ -3,7 +3,9 @@ import { parseQuickEntry, quickDeadlinePast } from './quick-entry.ts'
 import { initialState } from './state.ts'
 import { panelSession } from './panel-session.ts'
 import { prepareTaskFormChange } from './task-form-change.ts'
+import { handlePickerSelection, type PanelInputContext } from './panel-input.ts'
 import { localMinute } from '../core/deadline.ts'
+import { composer } from '../../.scratch/react-render/dialog-markup.js'
 
 const now = new Date(2026, 11, 16, 23, 55).getTime()
 const state = initialState()
@@ -98,7 +100,7 @@ test('quick entry preserves pasted multiline text, embedded markers and unsuppor
     assert.equal(result.form.text, source)
     assert.deepEqual(result.form.deadline, { kind: 'none' })
     assert.equal(result.form.tags, '')
-    assert.equal(result.references.length, 0)
+    assert.deepEqual(result.references, {})
   }
   const result = parse('Review 明天 !constructor !extreme 提前2天 2026-02-30')
   assert.equal(result.form.text, 'Review !constructor !extreme 提前2天 2026-02-30')
@@ -132,12 +134,12 @@ test('quick entry holds candidate identities until explicit selection and saves 
   session.openAdd()
   session.toggleQuick(now)
   session.quickSource('Fix login @web /workspace feature/login')
-  assert.equal(model.quick?.references[0].choices.length, 2)
-  assert.equal(model.quick?.references[1].choices.length, 2)
+  assert.equal(model.quick?.references.target?.choices.length, 2)
+  assert.equal(model.quick?.references.workspace?.choices.length, 2)
   assert.equal(session.form('add')?.binding, undefined)
   assert.equal(session.beginSave('add'), undefined)
-  session.quickChoice(0, '1')
-  session.quickChoice(1, '1')
+  session.quickChoice('target', '1')
+  session.quickChoice('workspace', '1')
   session.change('add', { text: 'Edited login' })
   const save = session.beginSave('add')!
   assert.equal(session.beginSave('add'), undefined)
@@ -157,4 +159,124 @@ test('quick entry holds candidate identities until explicit selection and saves 
   assert.equal(model.quick, undefined)
   assert.equal(model.draft.text, 'Existing structured draft')
   assert.equal(draftWrites, 0)
+})
+
+const projects = ['local', 'ssh:build'].map(hostId => ({
+  hostId, id: 'web', name: 'web', path: '/web', kind: 'git' as const, workspaces: [
+    { id: 'login', kind: 'worktree' as const, name: 'login', branch: 'feature/login', path: '/login', uniqueId: false }
+  ]
+}))
+
+test('quick entry markup groups source, summary and structured fields behind the shared Picker', () => {
+  const model = initialState()
+  model.projects = projects
+  model.prefs = { ...model.prefs, lists: [{ id: 'default', title: 'Inbox' }, { id: 'web-list', title: 'web' }], list: 'default' }
+  model.adding = true
+  model.quick = parseQuickEntry('Fix login tomorrow 18:00 #bug !high @web /workspace login remind 15m', now, model)
+  const html = composer(model)
+  assert.ok(!html.includes('<select'))
+  assert.match(html, /<section class="quick-group" aria-labelledby="quick-source-heading">/)
+  assert.match(html, /<section class="quick-group" aria-labelledby="quick-summary-heading">/)
+  assert.match(html, /<section class="quick-group quick-fields" aria-labelledby="quick-fields-heading">/)
+  for (const text of ['Source text', 'Parsed summary', 'Structured fields', 'Show structured fields']) assert.ok(html.includes(text), text)
+  assert.ok(html.includes('aria-controls="quick-fields-body"') && html.includes('aria-expanded="false"'))
+  assert.match(html, /id="quick-fields-body" hidden=""/)
+  for (const input of ['task-title', 'text', 'acceptance', 'tags']) assert.ok(html.includes(`data-input="${input}"`), input)
+  assert.ok(html.includes('data-act="pick-quick-reference-target-toggle"'))
+  assert.ok(html.includes('data-act="pick-quick-reference-workspace-toggle"'))
+  assert.ok(html.includes('data-act="pick-quick-list-toggle"'))
+  assert.ok(html.includes('aria-label="@web: Multiple matches. Choose one…"'))
+  assert.ok(html.includes('aria-label="List: Inbox"'))
+  assert.ok(html.includes('<dt>Due time</dt><dd>2026-12-17 18:00</dd>'))
+  assert.ok(html.includes('<dt>Reminder</dt><dd>15 minutes before</dd>'))
+  assert.ok(html.includes('<dt>Priority</dt><dd>High</dd>'))
+  assert.ok(html.includes('<dt>Tags</dt><dd>#bug</dd>'))
+  assert.ok(!html.includes('data-act="form-preview"'))
+  const openList = composer({ ...model, popover: 'pick-quick-list' })
+  assert.ok(openList.includes('picker-popover wrap-options'))
+  assert.match(openList, /data-act="pick-quick-list" data-value="web-list"/)
+  const openRef = composer({ ...model, popover: 'pick-quick-reference-target' })
+  assert.match(openRef, /data-act="pick-quick-reference-target" data-value="keep"/)
+  assert.ok(openRef.includes('List: web') && openRef.includes('web · ssh:build'))
+  assert.equal(openRef.split('Multiple matches. Choose one…').length - 1, 2)
+  const workspaceOnly = { ...model, quick: parseQuickEntry('Fix login /workspace login', now, model) }
+  assert.ok(!composer(workspaceOnly).includes('pick-quick-reference-target'))
+  const openWs = composer({ ...workspaceOnly, popover: 'pick-quick-reference-workspace' })
+  assert.ok(openWs.includes('web › login (feature/login) · ssh:build'))
+  const chinese = composer({ ...model, prefs: { ...model.prefs, language: 'zh-CN' } })
+  for (const text of ['原始输入', '解析摘要', '结构化字段', '展开结构化字段', '<dt>到期时间</dt>']) assert.ok(chinese.includes(text), text)
+})
+
+test('quick references keep one owner per category and retain duplicate category markers', () => {
+  const model = initialState()
+  model.projects = projects
+  model.prefs = { ...model.prefs, lists: [{ id: 'default', title: 'Inbox' }], list: 'default' }
+  const parsed = parseQuickEntry('Fix login @web @other /workspace login /workspace login', now, model)
+  assert.deepEqual(Object.keys(parsed.references).sort(), ['target', 'workspace'])
+  assert.equal(parsed.references.target?.token, '@web')
+  assert.equal(parsed.references.workspace?.token, '/workspace login')
+  assert.equal(parsed.references.target?.choices.length, 2)
+  assert.equal(parsed.references.workspace?.choices.length, 2)
+  assert.deepEqual(parsed.unrecognized, ['@other', '/workspace login'])
+  assert.equal(parsed.form.text, 'Fix login @other /workspace login')
+
+  const session = panelSession(model, () => {})
+  session.openAdd()
+  session.toggleQuick(now)
+  session.quickSource('Fix login @web /workspace login')
+  assert.deepEqual(Object.keys(model.quick!.references).sort(), ['target', 'workspace'])
+  session.quickChoice('workspace', '1')
+  assert.equal(model.quick?.references.workspace?.resolved, undefined)
+  assert.equal(model.quick?.references.target?.resolved, undefined)
+  assert.equal(model.quick?.form.binding === undefined, true)
+  session.quickChoice('target', '1')
+  assert.equal(model.quick?.references.target?.resolved, true)
+  assert.equal(model.quick?.form.binding?.hostId, 'ssh:build')
+  session.quickChoice('workspace', '1')
+  assert.equal(model.quick?.references.workspace?.resolved, true)
+  assert.equal(model.quick?.form.binding?.kind, 'workspace')
+})
+
+test('quick entry picker selections stay temporary and reuse session guards', () => {
+  const model = initialState()
+  model.projects = projects
+  model.prefs = { ...model.prefs, lists: [{ id: 'default', title: 'Inbox' }, { id: 'other', title: 'Other' }, { id: 'web-list', title: 'web' }], list: 'default' }
+  model.draft = { ...model.draft, text: 'Existing structured draft' }
+  let draftWrites = 0
+  let published = 0
+  const session = panelSession(model, () => draftWrites++)
+  session.openAdd()
+  session.toggleQuick(now)
+  session.quickSource('Fix login @web /workspace login')
+  const context: PanelInputContext = {
+    state: model,
+    host: { querySelector: () => null } as unknown as HTMLElement,
+    formIn: scope => session.form(scope),
+    changeForm: (scope, patch) => session.change(scope, patch),
+    setPrefs: () => {},
+    publish: () => { published++ },
+    loadReview: () => {},
+    syncText: () => {},
+    inputText: () => {},
+    renameValue: () => {},
+    grow: () => {},
+    quickList: list => session.quickList(list),
+    quickChoice: (category, value) => session.quickChoice(category, value),
+  }
+  handlePickerSelection('quick-list', 'other', 'add', undefined, context)
+  assert.equal(model.quick?.list, 'other')
+  assert.equal(model.quick?.references.target?.resolved, undefined)
+  assert.equal(model.quick?.references.workspace?.resolved, undefined)
+  handlePickerSelection('quick-reference-target', '2', 'add', undefined, context)
+  assert.equal(model.quick?.references.target?.resolved, true)
+  assert.equal(model.quick?.form.binding?.hostId, 'ssh:build')
+  handlePickerSelection('quick-reference-workspace', '1', 'add', undefined, context)
+  assert.equal(model.quick?.references.workspace?.resolved, true)
+  assert.equal(model.quick?.form.binding?.kind, 'workspace')
+  assert.equal(model.quick?.form.binding?.workspaceId, 'login')
+  assert.equal(model.draft.text, 'Existing structured draft')
+  assert.equal(draftWrites, 0)
+  assert.equal(published, 3)
+  assert.ok(session.beginSave('add'))
+  assert.equal(session.beginSave('add'), undefined)
 })
